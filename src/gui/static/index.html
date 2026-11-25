@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Claw Code</title>
+  <title>Video FFT Agent</title>
   <link rel="stylesheet" href="/static/app.css" />
 </head>
 <body>
   <section id="login-panel" style="max-width:360px;margin:12vh auto;padding:24px" hidden>
-    <h1>Claw Code</h1>
+    <h1>Video FFT Agent</h1>
     <form id="login-form" class="settings">
       <label>用户名 <input name="username" autocomplete="username" required /></label>
       <label>密码 <input name="password" type="password" autocomplete="current-password" required /></label>
@@ -20,8 +20,8 @@
     <aside class="sidebar">
       <div class="sidebar-head">
         <div class="brand">
-          <span class="brand-mark">CC</span>
-          <span class="brand-name">Claw&nbsp;Code</span>
+          <span class="brand-mark">VF</span>
+          <span class="brand-name">Video FFT Agent</span>
         </div>
         <button id="new-session-btn" data-api="POST /api/chat/stream" class="btn-primary" type="button" title="打开空白对话，发送首条消息后创建新会话；保留历史和 Token 用量">+ 新对话</button>
       </div>
@@ -222,7 +222,7 @@
 
       <section id="chat" class="chat view" data-view-name="chat">
         <div id="welcome" class="welcome">
-          <h1>Claw Code</h1>
+          <h1>Video FFT Agent</h1>
           <p>在下方输入消息，开始对话。<span data-api="GET /api/slash-commands"> 使用 <code>/</code> 查看可用命令。</span><span data-skill-list> 使用 <code>★</code> 查看可用技能。</span></p>
         </div>
       </section>

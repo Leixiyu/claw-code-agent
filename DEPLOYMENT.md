@@ -1,4 +1,4 @@
-# Claw Code Agent 部署指南
+# Video FFT Agent 部署指南
 
 面向 Linux 测试服务器的安装与维护。Harness 使用内置 Functions 调用 Business HTTP API；
 使用云端模型时不需要 GPU、vLLM 或 MCP 服务。当前是多用户 prototype，不是生产级隔离环境。
@@ -28,7 +28,7 @@ conda activate claw-agent
 python -m pip install -r requirements.txt
 python -m pip install . --no-deps
 python -m pip check
-command -v claw-code-gui
+command -v video-fft-gui
 
 mkdir -p /home/atis/Documents/RAY/agent_workspace
 mkdir -p /home/atis/Documents/RAY/.agent_workspace-auth
@@ -89,18 +89,18 @@ chmod 600 /home/atis/Documents/RAY/agent_workspace/CLAUDE.md
 在已激活环境的代码目录执行；账号已存在时不必重建：
 
 ```bash
-claw-code-agent users-create ray
-claw-code-agent login ray
-claw-code-agent whoami
-claw-code-agent agent "只检查 Agent Workspace 并简要说明可见目录，不要修改任何内容。"
-claw-code-agent agent-chat --show-transcript
+video-fft-agent users-create ray
+video-fft-agent login ray
+video-fft-agent whoami
+video-fft-agent agent "只检查 Agent Workspace 并简要说明可见目录，不要修改任何内容。"
+video-fft-agent agent-chat --show-transcript
 ```
 
 创建账号时交互设置密码（至少 8 位），没有默认密码。Token 有效期 12 小时；
 同一认证目录的 CLI 共享登录凭证，`HARNESS_AUTH_TOKEN` 环境变量会优先覆盖它。
 
 用户名支持 1–64 个字符，可包含中文、字母、数字、内部空格及 `_ . -`，首尾不能有空格。
-包含空格时请加引号，例如 `claw-code-agent users-create "ray chen"`；中文示例：`claw-code-agent users-create 雷晞宇`。
+包含空格时请加引号，例如 `video-fft-agent users-create "ray chen"`；中文示例：`video-fft-agent users-create 雷晞宇`。
 GUI 圆形头像中，纯汉字用户名取最后两个汉字（单字取该字），其他用户名取前两个空格分隔部分的首字符并大写；只有一部分时取其大写首字符。
 
 Harness 自动创建 `users/<user_id>/` 下的 uploads、sessions、三个任务索引及运行目录；
@@ -110,11 +110,11 @@ Harness 自动创建 `users/<user_id>/` 下的 uploads、sessions、三个任务
 常用会话命令：
 
 ```bash
-claw-code-agent sessions
-claw-code-agent session-info <session_id>
-claw-code-agent agent-chat --resume-session-id <session_id>
-claw-code-agent session-delete <session_id>
-claw-code-agent logout
+video-fft-agent sessions
+video-fft-agent session-info <session_id>
+video-fft-agent agent-chat --resume-session-id <session_id>
+video-fft-agent session-delete <session_id>
+video-fft-agent logout
 ```
 
 聊天中 `/exit` 退出，`/compact` 压缩上下文，`/clear` 重置当前会话但不删除历史。
@@ -126,7 +126,7 @@ claw-code-agent logout
 ### 先前台验证
 
 ```bash
-claw-code-gui --host 127.0.0.1 --port 8765 --no-browser
+video-fft-gui --host 127.0.0.1 --port 8765 --no-browser
 ```
 
 在服务器浏览器打开 `http://127.0.0.1:8765`。从自己电脑访问时，在本地建立 SSH 隧道：
@@ -162,11 +162,11 @@ GUI 服务启动后，同一端口自动提供 `/docs`（Swagger UI）和 `/open
 sudo nano /etc/systemd/system/claw-code-agent.service
 ```
 
-以下 `ExecStart` 使用当前 Conda 路径，必须与 `command -v claw-code-gui` 的结果一致：
+以下 `ExecStart` 使用当前 Conda 路径，必须与 `command -v video-fft-gui` 的结果一致：
 
 ```ini
 [Unit]
-Description=Claw Code Agent multi-user video prototype
+Description=Video FFT Agent multi-user video prototype
 Wants=network-online.target
 After=network-online.target
 
@@ -176,7 +176,7 @@ User=atis
 WorkingDirectory=/home/atis/Documents/RAY/claw-code-agent
 EnvironmentFile=/home/atis/Documents/RAY/claw-code-agent/.env
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/home/atis/anaconda3/envs/claw-agent/bin/claw-code-gui --host 127.0.0.1 --port 8765 --no-browser
+ExecStart=/home/atis/anaconda3/envs/claw-agent/bin/video-fft-gui --host 127.0.0.1 --port 8765 --no-browser
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
@@ -319,8 +319,8 @@ tar -czf "$TASK_BACKUP_DIR/runtime.tar.gz" \
 - 旧单用户数据迁移：先备份、创建目标账号，再预览；确认归属后才加 `--apply`：
 
 ```bash
-claw-code-agent migrate-user-data ray --source /path/to/legacy-workspace
-claw-code-agent migrate-user-data ray --source /path/to/legacy-workspace --apply
+video-fft-agent migrate-user-data ray --source /path/to/legacy-workspace
+video-fft-agent migrate-user-data ray --source /path/to/legacy-workspace --apply
 ```
 
 迁移保留源文件，不复制独立业务结果；导入任务需重新查询 Status。此命令不是多用户目录搬家工具。

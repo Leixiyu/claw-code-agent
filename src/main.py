@@ -659,7 +659,7 @@ def _run_agent_chat_loop(
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description='Python porting workspace for the Claude Code rewrite effort')
+    parser = argparse.ArgumentParser(prog='video-fft-agent', description='Video FFT Agent command-line interface')
     subparsers = parser.add_subparsers(dest='command', required=True)
     from .auth_cli import add_auth_commands
     add_auth_commands(subparsers)

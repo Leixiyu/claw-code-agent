@@ -384,7 +384,7 @@ def get_slash_command_specs() -> tuple[SlashCommandSpec, ...]:
         ),
         SlashCommandSpec(
             names=('doctor',),
-            description='Diagnose and verify the claw-code installation and settings.',
+            description='Diagnose and verify the Video FFT Agent installation and settings.',
             handler=_handle_doctor,
         ),
         SlashCommandSpec(
@@ -1453,7 +1453,7 @@ def _handle_effort(agent: 'LocalCodingAgent', args: str, input_text: str) -> Sla
 
 
 def _handle_doctor(agent: 'LocalCodingAgent', _args: str, input_text: str) -> SlashCommandResult:
-    """Diagnose and verify the claw-code installation."""
+    """Diagnose and verify the Video FFT Agent installation."""
     import shutil
     import sys
 
@@ -2273,7 +2273,7 @@ def _handle_version(
     impl = sys.implementation.name
     return _local_result(
         input_text,
-        f'claw-code-agent {pkg_version} (Python {py_version}, {impl}).',
+        f'video-fft-agent {pkg_version} (Python {py_version}, {impl}).',
     )
 
 

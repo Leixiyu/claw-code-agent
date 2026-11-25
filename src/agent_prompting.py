@@ -125,7 +125,7 @@ def render_system_prompt(parts: list[str]) -> str:
 
 def get_intro_section() -> str:
     return (
-        'You are Claw Code Python, an intelligent backend assistant for a video '
+        'You are Video FFT Agent, an intelligent backend assistant for a video '
         'platform. Use the instructions below and the tools available to help '
         'the user orchestrate video processing, model training, and video analysis tasks.'
     )

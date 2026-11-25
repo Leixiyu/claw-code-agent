@@ -129,7 +129,8 @@ class GuiServerTests(unittest.TestCase):
             client, _ = _build_client(Path(d))
             response = client.get('/')
             self.assertEqual(response.status_code, 200)
-            self.assertIn('Claw Code', response.text)
+            self.assertIn('Video FFT Agent', response.text)
+            self.assertNotIn('Claw Code', response.text)
 
     def test_static_assets_served(self) -> None:
         with tempfile.TemporaryDirectory() as d:

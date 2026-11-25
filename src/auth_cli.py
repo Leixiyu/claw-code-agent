@@ -55,7 +55,7 @@ def cli_token(store):
         try:
             token = json.loads((store.directory / 'cli-token.json').read_text())['access_token']
         except (OSError, ValueError, KeyError):
-            raise AuthenticationError('Please run claw-code-agent login USERNAME first')
+            raise AuthenticationError('Please run video-fft-agent login USERNAME first')
     return token
 
 
@@ -157,7 +157,7 @@ def handle_auth_command(args):
             for item in listing['sessions']:
                 preview = item['preview'] or '无原始会话预览'
                 print(f"{item['modified_at_display']}  {item['session_id']}  {preview}")
-            print('\n继续聊天：claw-code-agent agent-chat --resume-session-id <session_id>')
+            print('\n继续聊天：video-fft-agent agent-chat --resume-session-id <session_id>')
         if listing['skipped']:
             print(f"已跳过 {listing['skipped']} 个损坏或不安全的会话文件。")
     else:

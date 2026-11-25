@@ -468,7 +468,7 @@ def create_app(state: AgentState, *, auth_store=None) -> FastAPI:
 
 
 def create_user_app(state: AgentState) -> FastAPI:
-    app = FastAPI(title='Claw Code GUI', version='1.0')
+    app = FastAPI(title='Video FFT Agent', version='1.0')
     from .api_errors import install_error_handlers, exception_payload, error_payload
     install_error_handlers(app)
 

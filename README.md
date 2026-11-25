@@ -1,4 +1,4 @@
-<h1 align="center">Claw Code Agent</h1>
+<h1 align="center">Video FFT Agent</h1>
 
 <p align="center">
   <em>A Python reimplementation of the Claude Code agent architecture — local models, full control, and a lightweight standard-library core.</em>
@@ -16,18 +16,21 @@
 
 ---
 
-## Video Agent multi-user prototype
+## Video FFT Agent multi-user prototype
 
 The public CLI/GUI now requires login. Start with [DEPLOYMENT.md](DEPLOYMENT.md),
 not the historical single-user command examples below. Administrator setup:
 
 ```bash
-claw-code-agent users-create alice
-claw-code-agent login alice
-claw-code-agent agent-chat
+video-fft-agent users-create alice
+video-fft-agent login alice
+video-fft-agent agent-chat
 # Or start the browser login UI:
-claw-code-gui --no-browser
+video-fft-gui --no-browser
 ```
+
+升级已有安装后，在项目目录重新运行 `python -m pip install -e .`，以注册
+`video-fft-agent` 和 `video-fft-gui` 命令。旧 CLI 命令仍作为兼容别名保留。
 
 启动 GUI 服务后，访问同站点的 `/docs` 查看并调试最新公开 API，`/openapi.json` 提供机器可读规范。
 文档按中文分组汇总认证层及用户应用的真实路由，仅展示 `USER_AVAILABLE` / `USER_UNAVAILABLE` 允许的接口。
@@ -393,7 +396,7 @@ curl http://127.0.0.1:8000/v1/models
 
 ### Optional: Use Ollama Instead of vLLM
 
-`claw-code-agent` can also work with Ollama because the runtime targets an OpenAI-compatible API. Use a model that supports tool calling well.
+`video-fft-agent` can also work with Ollama because the runtime targets an OpenAI-compatible API. Use a model that supports tool calling well.
 
 Example:
 
@@ -420,7 +423,7 @@ Notes:
 
 ### Optional: Use LiteLLM Proxy
 
-`claw-code-agent` can also work through LiteLLM Proxy because the runtime targets an OpenAI-compatible chat completions API. The routed model still needs to support tool calling for full agent behavior.
+`video-fft-agent` can also work through LiteLLM Proxy because the runtime targets an OpenAI-compatible chat completions API. The routed model still needs to support tool calling for full agent behavior.
 
 Quick start example:
 
@@ -447,7 +450,7 @@ Notes:
 
 ### Optional: Use OpenRouter
 
-`claw-code-agent` can also work with [OpenRouter](https://openrouter.ai/), a cloud API gateway that provides access to models from OpenAI, Anthropic, Google, Meta, and others through a single OpenAI-compatible endpoint. No local model server required.
+`video-fft-agent` can also work with [OpenRouter](https://openrouter.ai/), a cloud API gateway that provides access to models from OpenAI, Anthropic, Google, Meta, and others through a single OpenAI-compatible endpoint. No local model server required.
 
 Configure:
 
@@ -592,10 +595,10 @@ GUI 生成回复期间禁止新建／切换对话和清除状态；其他标签�
 登录后可查询当前用户所有 session 的持久化 Token 总量，包括之后删除的对话：
 
 ```bash
-claw-code-agent usage --workspace-root /path/to/AGENT_WORKSPACE
-claw-code-agent usage --workspace-root /path/to/AGENT_WORKSPACE --json
-claw-code-agent usage --workspace-root /path/to/AGENT_WORKSPACE --details --status unresolved --limit 20 --offset 0
-claw-code-agent usage --workspace-root /path/to/AGENT_WORKSPACE --details --session-id SESSION_ID --json
+video-fft-agent usage --workspace-root /path/to/AGENT_WORKSPACE
+video-fft-agent usage --workspace-root /path/to/AGENT_WORKSPACE --json
+video-fft-agent usage --workspace-root /path/to/AGENT_WORKSPACE --details --status unresolved --limit 20 --offset 0
+video-fft-agent usage --workspace-root /path/to/AGENT_WORKSPACE --details --session-id SESSION_ID --json
 ```
 
 GUI 登录后，侧栏的 **Token 用量** 显示相同数据；登录、完成聊天后自动刷新，也可点击“刷新用量”。点击“查看明细”可按状态和 Session ID 筛选、翻页；打开明细时每 15 秒刷新一次。
@@ -861,7 +864,7 @@ The runtime currently includes core and extended tools:
 
 ## 🔌 Plugin System
 
-Claw Code Agent supports a **manifest-based plugin runtime**. Drop a `plugin.json` in a `plugins/` subdirectory:
+Video FFT Agent supports a **manifest-based plugin runtime**. Drop a `plugin.json` in a `plugins/` subdirectory:
 
 ```json
 {
@@ -1073,7 +1076,7 @@ python3 -m src.main agent \
 
 ## 🔐 Permission Model
 
-Claw Code Agent uses a **tiered permission system** to keep the agent safe by default:
+Video FFT Agent uses a **tiered permission system** to keep the agent safe by default:
 
 | Tier | Capability | Flag Required |
 |------|-----------|---------------|

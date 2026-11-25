@@ -18,8 +18,8 @@ from .server import AgentState, create_app
 def main() -> None:
     load_project_env()
     parser = argparse.ArgumentParser(
-        prog='claw-code-gui',
-        description='Launch the local web GUI for the claw-code agent.',
+        prog='video-fft-gui',
+        description='Launch the local web GUI for Video FFT Agent.',
     )
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8765)
@@ -132,7 +132,7 @@ def main() -> None:
     app = create_app(state)
 
     url = f'http://{args.host}:{args.port}'
-    print(f'Claw Code GUI listening on {url}')
+    print(f'Video FFT Agent listening on {url}')
     print(f'  cwd       : {state.cwd}')
     print(f'  model     : {state.model}')
     print(f'  base-url  : {state.base_url}')
