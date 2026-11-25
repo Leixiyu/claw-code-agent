@@ -1,4 +1,4 @@
-# Claw Code Agent runtime and local GUI dependencies.
+# Video Fast Finetuning Agent runtime and local GUI dependencies.
 # Requires Python 3.10 or newer.
 
 fastapi>=0.110,<1.0
