@@ -220,7 +220,7 @@ def default_tool_registry() -> dict[str, AgentTool]:
             name='submit_video_analysis',
             description=(
                 'Submit a video to the asynchronous analysis pipeline. '
-                'local_file references a path on the video-analysis server; '
+                'local_file references a path under the backend incoming directory; '
                 'upload_file uploads a path from the Agent Harness server; '
                 'cos_file passes a COS object path to the video-analysis server. '
                 'The Harness manages idempotency automatically; never ask the user for a key.'
@@ -247,7 +247,7 @@ def default_tool_registry() -> dict[str, AgentTool]:
                             'path': {
                                 'type': 'string',
                                 'description': (
-                                    'For local_file, a path visible to the video-analysis server. '
+                                    'For local_file, a path under VPT_DATA_ROOT/incoming on the backend. '
                                     'For upload_file, a path on the Agent Harness server. '
                                     'For cos_file, a COS object path passed through without validation.'
                                 ),
@@ -255,6 +255,11 @@ def default_tool_registry() -> dict[str, AgentTool]:
                         },
                         'required': ['type', 'path'],
                         'additionalProperties': False,
+                    },
+                    'model_ref': {
+                        'type': 'string',
+                        'pattern': '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$',
+                        'description': 'Optional ready model_id from the current user training results. Omit to use the backend default model.',
                     },
                     'repeat_of_task_id': {
                         'type': 'string',

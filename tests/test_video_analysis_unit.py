@@ -86,7 +86,7 @@ class VideoAnalysisUnitTests(unittest.TestCase):
     def setUp(self) -> None:
         _FakeClient.calls = []
         _FakeClient.backend_status = 'running'
-        _FakeClient.result_payload = []
+        _FakeClient.result_payload = {'task_id': 'task-123', 'status': 'done', 'result_count': 0, 'results': []}
         _FakeClient.result_json_error = False
         _FakeClient.result_status_code = 200
 
@@ -149,7 +149,7 @@ class VideoAnalysisUnitTests(unittest.TestCase):
                 'hit_keywords': ['出口'],
             },
         ]
-        _FakeClient.result_payload = backend_results
+        _FakeClient.result_payload = {'task_id': 'task-123', 'status': 'done', 'result_count': len(backend_results), 'results': backend_results}
         with tempfile.TemporaryDirectory() as tmp_dir:
             with (
                 patch.dict(os.environ, {'VIDEO_ANALYSIS_API': 'video.test:8000'}),
@@ -231,7 +231,7 @@ class VideoAnalysisUnitTests(unittest.TestCase):
                         )
 
                 self.assertFalse(result.ok)
-                self.assertIn('must be', result.content)
+                self.assertIn('must', result.content)
 
     def test_returns_backend_analysis_statuses_unchanged(self) -> None:
         expected_statuses = {
@@ -310,7 +310,7 @@ class VideoAnalysisUnitTests(unittest.TestCase):
         self.assertEqual(len(_FakeClient.calls), 1)
         url, kwargs = _FakeClient.calls[0]
         self.assertEqual(url, 'http://video.test:8000/predict')
-        self.assertEqual(kwargs, {'params': {'filepath': '/video/input/test.mp4'}})
+        self.assertEqual(kwargs, {'params': {'filepath': '/video/input/test.mp4', 'scenario': 'fire_inspection'}})
 
     def test_uploads_agent_server_file_as_multipart(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -336,7 +336,8 @@ class VideoAnalysisUnitTests(unittest.TestCase):
         self.assertEqual(len(_FakeClient.calls), 1)
         url, kwargs = _FakeClient.calls[0]
         self.assertEqual(url, 'http://video.test:8000/predict')
-        self.assertEqual(set(kwargs), {'files'})
+        self.assertEqual(set(kwargs), {'files', 'data'})
+        self.assertEqual(kwargs['data'], {'scenario': 'fire_inspection'})
         filename, video_file, content_type = kwargs['files']['file']
         self.assertEqual(filename, 'test.mp4')
         self.assertTrue(video_file.closed)
@@ -404,7 +405,7 @@ class VideoAnalysisUnitTests(unittest.TestCase):
         self.assertEqual(url, 'http://video.test:8000/predict')
         self.assertEqual(
             kwargs,
-            {'params': {'cos_filepath': 'cos://bucket/path/test.mp4'}},
+            {'params': {'cos_filepath': 'cos://bucket/path/test.mp4', 'scenario': 'fire_inspection'}},
         )
 
     def test_local_file_does_not_need_to_exist_on_agent_server(self) -> None:
