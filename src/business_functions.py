@@ -6,6 +6,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import re
 import threading
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
@@ -210,24 +211,30 @@ def _status_from_response(
     return status
 
 
-def _results_from_response(response: httpx.Response) -> list[dict[str, Any]]:
+def _results_from_response(response: httpx.Response, *, expected_task_id: str) -> dict[str, Any]:
     try:
         payload = response.json()
     except ValueError as exc:
         raise VideoAnalysisError('video analysis result API returned invalid JSON') from exc
-    if not isinstance(payload, list):
-        raise VideoAnalysisError('video analysis result API response must be a JSON array')
-    if any(not isinstance(item, dict) for item in payload):
-        raise VideoAnalysisError(
-            'video analysis result API response items must be JSON objects'
-        )
+    if not isinstance(payload, dict):
+        raise VideoAnalysisError('video analysis result API response must be a JSON object; legacy arrays are unsupported')
+    if payload.get('task_id') != expected_task_id:
+        raise VideoAnalysisError('video analysis result task_id must match the requested task')
+    if payload.get('status') != 'done':
+        raise VideoAnalysisError('video analysis result status must be done')
+    results = payload.get('results')
+    if not isinstance(results, list) or any(not isinstance(item, dict) for item in results):
+        raise VideoAnalysisError('video analysis results must be an array of JSON objects')
+    count = payload.get('result_count')
+    if type(count) is not int or count != len(results):
+        raise VideoAnalysisError('video analysis result_count must match the results length')
     return payload
 
 
-def _post_local_video(endpoint: str, local_path: str, timeout_seconds: float) -> str:
+def _post_local_video(endpoint: str, local_path: str, timeout_seconds: float, *, scenario: str, model_ref: str | None = None) -> str:
     try:
         with httpx.Client(timeout=timeout_seconds) as client:
-            response = client.post(endpoint, params={'filepath': local_path})
+            response = client.post(endpoint, params={'filepath': local_path, 'scenario': scenario, **({'model_ref': model_ref} if model_ref else {})})
             response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         status_code = exc.response.status_code
@@ -238,7 +245,7 @@ def _post_local_video(endpoint: str, local_path: str, timeout_seconds: float) ->
     return _task_id_from_response(response)
 
 
-def _post_uploaded_video(endpoint: str, upload_path: Path, timeout_seconds: float) -> str:
+def _post_uploaded_video(endpoint: str, upload_path: Path, timeout_seconds: float, *, scenario: str, model_ref: str | None = None) -> str:
     content_type = mimetypes.guess_type(upload_path.name)[0] or 'application/octet-stream'
     try:
         with upload_path.open('rb') as video_file:
@@ -246,6 +253,7 @@ def _post_uploaded_video(endpoint: str, upload_path: Path, timeout_seconds: floa
                 response = client.post(
                     endpoint,
                     files={'file': (upload_path.name, video_file, content_type)},
+                    data={'scenario': scenario, **({'model_ref': model_ref} if model_ref else {})},
                 )
                 response.raise_for_status()
     except httpx.HTTPStatusError as exc:
@@ -263,6 +271,7 @@ def _post_uploaded_videos(
     endpoint: str,
     upload_paths: list[Path],
     timeout_seconds: float,
+    *, scenario: str,
 ) -> str:
     try:
         with ExitStack() as stack:
@@ -275,7 +284,7 @@ def _post_uploaded_videos(
                 )
                 files.append(('file', (upload_path.name, video_file, content_type)))
             with httpx.Client(timeout=timeout_seconds) as client:
-                response = client.post(endpoint, files=files)
+                response = client.post(endpoint, files=files, data={'scenario': scenario})
                 response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         status_code = exc.response.status_code
@@ -322,10 +331,10 @@ def _post_model_training(
     )
 
 
-def _post_cos_video(endpoint: str, cos_path: str, timeout_seconds: float) -> str:
+def _post_cos_video(endpoint: str, cos_path: str, timeout_seconds: float, *, scenario: str, model_ref: str | None = None) -> str:
     try:
         with httpx.Client(timeout=timeout_seconds) as client:
-            response = client.post(endpoint, params={'cos_filepath': cos_path})
+            response = client.post(endpoint, params={'cos_filepath': cos_path, 'scenario': scenario, **({'model_ref': model_ref} if model_ref else {})})
             response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         status_code = exc.response.status_code
@@ -365,7 +374,8 @@ def _get_backend_status(
 def _get_backend_result(
     endpoint: str,
     timeout_seconds: float,
-) -> list[dict[str, Any]]:
+    *, expected_task_id: str,
+) -> dict[str, Any]:
     try:
         with httpx.Client(timeout=timeout_seconds) as client:
             response = client.get(endpoint)
@@ -378,7 +388,7 @@ def _get_backend_result(
     except httpx.HTTPError as exc:
         raise VideoAnalysisError(f'failed to call video analysis result API: {exc}') from exc
 
-    return _results_from_response(response)
+    return _results_from_response(response, expected_task_id=expected_task_id)
 
 
 def _get_processing_backend_manifest(
@@ -429,6 +439,7 @@ def _get_processing_backend_manifest(
 def _get_model_training_backend_metadata(
     endpoint: str,
     timeout_seconds: float,
+    *, expected_task_id: str | None = None,
 ) -> dict[str, Any]:
     try:
         with httpx.Client(timeout=timeout_seconds) as client:
@@ -458,6 +469,8 @@ def _get_model_training_backend_metadata(
         raise ModelTrainingError(
             'model training result API response must be a JSON object'
         )
+    if expected_task_id is not None and (payload.get('task_id') != expected_task_id or payload.get('status') != 'done'):
+        raise ModelTrainingError('model source task must match and be completed')
     metadata = payload.get('metadata')
     if not isinstance(metadata, dict):
         raise ModelTrainingError(
@@ -468,6 +481,8 @@ def _get_model_training_backend_metadata(
         raise ModelTrainingError(
             'model training result API metadata is missing model_id'
         )
+    if expected_task_id is not None and payload.get('model_id') != model_id:
+        raise ModelTrainingError('model result identity does not match metadata')
     return metadata
 
 
@@ -788,6 +803,29 @@ def _validate_ready_dataset_manifest(workspace_root, dataset_ref, scenario, time
     raise ModelTrainingError('dataset_id was not found in the current user processing results')
 
 
+def _validate_ready_model_metadata(workspace_root, model_ref, scenario, timeout_seconds):
+    """Authorize models through the current user's recorded training tasks only."""
+    failures = []
+    for task_id in read_task_ids(workspace_root, 'training'):
+        endpoint = _result_endpoint(
+            os.environ.get(MODEL_TRAINING_API_ENV, ''), task_id,
+            api_env=MODEL_TRAINING_API_ENV, operation='model training', error_type=VideoAnalysisError,
+        )
+        try:
+            metadata = _get_model_training_backend_metadata(endpoint, timeout_seconds, expected_task_id=task_id)
+        except ModelTrainingError as exc:
+            failures.append(str(exc))
+            continue
+        if metadata.get('model_id') != model_ref:
+            continue
+        if metadata.get('scenario') != scenario or metadata.get('status') != 'ready':
+            raise VideoAnalysisError('model is not ready or scenario does not match')
+        return
+    if failures:
+        raise VideoAnalysisError('model could not be verified from the current user training results')
+    raise VideoAnalysisError('model_id was not found in the current user training results')
+
+
 def _get_business_task_status(
     arguments: dict[str, Any],
     *,
@@ -851,8 +889,8 @@ def submit_video_analysis(
     through the ``filepath`` query parameter. ``upload_file`` is a path visible
     to the Agent Harness server and is sent as multipart file content.
     ``cos_file`` is passed through the ``cos_filepath`` query parameter without
-    path validation. The downstream ``/predict`` endpoint's default processing
-    parameters remain authoritative.
+    path validation. local_file must be inside the backend incoming directory.
+    scenario and optional owned model_ref are sent to the unified backend.
     """
 
     scenario = _require_string(arguments, 'scenario')
@@ -861,6 +899,13 @@ def submit_video_analysis(
             f'unsupported scenario {scenario!r}; supported scenarios: '
             f'{", ".join(sorted(SUPPORTED_SCENARIOS))}'
         )
+
+    model_ref = None
+    if 'model_ref' in arguments:
+        model_ref = _require_string(arguments, 'model_ref')
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', model_ref):
+            raise VideoAnalysisError('model_ref must be a valid model identifier')
+        _validate_ready_model_metadata(workspace_root, model_ref, scenario, timeout_seconds)
 
     video_ref = arguments.get('video_ref')
     if not isinstance(video_ref, dict):
@@ -899,6 +944,7 @@ def submit_video_analysis(
     request_fingerprint = {
         'scenario': scenario,
         'video_ref': request_video_ref,
+        **({'model_ref': model_ref} if model_ref else {}),
     }
 
     with _locked_registry(workspace_root) as registry:
@@ -912,6 +958,7 @@ def submit_video_analysis(
         if existing is not None:
             response_payload = {
                 'task_id': existing['task_id'], 'scenario': scenario,
+                **({'model_ref': model_ref} if model_ref else {}),
                 'idempotency_key': idempotency_key, **{'video_ref': {'type': ref_type, 'path': raw_path}},
             }
             response_payload['status'] = 'pending'
@@ -927,15 +974,16 @@ def submit_video_analysis(
 
         if upload_path is None:
             if ref_type == 'cos_file':
-                task_id = _post_cos_video(endpoint, raw_path, timeout_seconds)
+                task_id = _post_cos_video(endpoint, raw_path, timeout_seconds, scenario=scenario, model_ref=model_ref)
             else:
-                task_id = _post_local_video(endpoint, raw_path, timeout_seconds)
+                task_id = _post_local_video(endpoint, raw_path, timeout_seconds, scenario=scenario, model_ref=model_ref)
         else:
-            task_id = _post_uploaded_video(endpoint, upload_path, timeout_seconds)
+            task_id = _post_uploaded_video(endpoint, upload_path, timeout_seconds, scenario=scenario, model_ref=model_ref)
         response_payload = {
             'task_id': task_id,
             'status': 'pending',
             'scenario': scenario,
+            **({'model_ref': model_ref} if model_ref else {}),
             'video_ref': {
                 'type': ref_type,
                 'path': raw_path,
@@ -1042,7 +1090,7 @@ def submit_video_processing(
             )
             return _render_processing_submit_result(response_payload)
 
-        task_id = _post_uploaded_videos(endpoint, upload_paths, timeout_seconds)
+        task_id = _post_uploaded_videos(endpoint, upload_paths, timeout_seconds, scenario=scenario)
         response_payload = {
             'task_id': task_id,
             'status': 'pending',
@@ -1251,13 +1299,7 @@ def get_video_analysis_result(
         base_url or os.environ.get(VIDEO_ANALYSIS_API_ENV, ''),
         task_id,
     )
-    results = _get_backend_result(endpoint, timeout_seconds)
-    payload = {
-        'task_id': task_id,
-        'status': 'done',
-        'result_count': len(results),
-        'results': results,
-    }
+    payload = _get_backend_result(endpoint, timeout_seconds, expected_task_id=task_id)
     return _render_analysis_result(payload)
 
 

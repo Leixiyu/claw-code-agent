@@ -193,7 +193,8 @@ class VideoProcessingTests(unittest.TestCase):
         self.assertEqual(len(_FakeClient.calls), 1)
         url, kwargs = _FakeClient.calls[0]
         self.assertEqual(url, 'http://processing.test:8000/process')
-        self.assertEqual(set(kwargs), {'files'})
+        self.assertEqual(set(kwargs), {'files', 'data'})
+        self.assertEqual(kwargs['data'], {'scenario': 'fire_inspection'})
         multipart_files = kwargs['files']
         self.assertEqual([field for field, _ in multipart_files], ['file', 'file'])
         first_part = multipart_files[0][1]
