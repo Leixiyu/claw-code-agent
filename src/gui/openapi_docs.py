@@ -51,7 +51,8 @@ OPERATIONS = {
     ('post', '/api/uploads'): ('文件上传', '上传视频文件',
         '请求体直接发送文件二进制，不能使用 multipart/form-data。X-Filename 为不含目录的文件名，'
         '中文文件名请先做 URL 编码，解码后最多 180 字节。空文件不接受；文件名追加北京时间（含毫秒），冲突时再追加随机后缀。成功后记录到 uploads/videos.json。'
-        '大小上限由 HARNESS_MAX_UPLOAD_BYTES 配置，默认 2 GiB。返回 video_ref 可传给视频业务工具。'),
+        '同用户内容相同的文件（SHA-256）复用已有路径，返回 reused=true，不重复保存；不同用户独立。'
+        '仍需传输文件才能判重。大小上限由 HARNESS_MAX_UPLOAD_BYTES 配置，默认 2 GiB。返回 video_ref 可传给视频业务工具。'),
     ('get', '/api/usage'): ('Token 用量', '历史 Token 总量',
         'total_tokens = input_tokens + output_tokens + cache_read_input_tokens + cache_creation_input_tokens；'
         'reasoning_tokens 已包含在输出中，不重复累加。总量保留已删除会话的消耗。'
@@ -186,6 +187,8 @@ def _describe_operation(method, path, operation):
             'original_filename': {'type': 'string'},
             'uploaded_at': {'type': 'string', 'format': 'date-time'},
             'path': {'type': 'string'},
+            'sha256': {'type': 'string'},
+            'reused': {'type': 'boolean', 'description': '是否复用当前用户已有的相同内容文件'},
             'size_bytes': {'type': 'integer'}}})
     if path == '/api/chat/stream':
         responses['200'] = {'description': '逐行解析；遇到 result 或 error 结束', 'content': {

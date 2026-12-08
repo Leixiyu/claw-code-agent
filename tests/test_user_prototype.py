@@ -104,7 +104,7 @@ class UserPrototypeTests(unittest.TestCase):
             self.assertIn('HttpOnly', response.headers['set-cookie'])
             self.assertEqual(client.get('/api/auth/me').json(), self.a)
             paths = [client.post('/api/uploads', headers={'X-Filename': 'test.mp4'}, content=b'video').json()['video_ref']['path'] for _ in range(2)]
-            self.assertNotEqual(*paths)
+            self.assertEqual(*paths)
             self.assertEqual((self.wa / paths[0]).read_bytes(), b'video')
             self.assertEqual(list((self.wb / 'uploads').iterdir()), [self.wb / 'uploads/videos.json'])
             self.assertEqual(json.loads((self.wb / 'uploads/videos.json').read_text()), [])
@@ -113,6 +113,100 @@ class UserPrototypeTests(unittest.TestCase):
             self.assertEqual(client.post('/api/memory', json={}).status_code, 403)
             client.post('/api/auth/logout')
             self.assertEqual(client.get('/api/auth/me').status_code, 401)
+
+    def test_upload_deduplication_is_user_scoped_and_content_based(self):
+        from src.upload_catalog import read_uploaded_videos
+        with TestClient(self.app()) as client:
+            def upload(name, data, headers=None):
+                response = client.post('/api/uploads', headers={**(headers or self.headers), 'X-Filename': name}, content=data)
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()
+            first = upload('first.mp4', b'video')
+            duplicate = upload('renamed.mp4', b'video')
+            self.assertFalse(first['reused'])
+            self.assertTrue(duplicate['reused'])
+            self.assertEqual(first['video_ref'], duplicate['video_ref'])
+            self.assertEqual(len(read_uploaded_videos(self.wa)), 1)
+            self.assertEqual(len(list((self.wa / 'uploads').glob('*.mp4'))), 1)
+            changed = upload('first.mp4', b'other')
+            self.assertFalse(changed['reused'])
+            bob = self.store.login('bob', 'test-password-bob')['access_token']
+            separate = upload('first.mp4', b'video', {'Authorization': f'Bearer {bob}'})
+            self.assertFalse(separate['reused'])
+            self.assertEqual(len(read_uploaded_videos(self.wb)), 1)
+            # Missing and modified source files must not yield stale references.
+            (self.wa / first['path']).unlink()
+            replacement = upload('first.mp4', b'video')
+            self.assertFalse(replacement['reused'])
+            (self.wa / replacement['path']).write_bytes(b'xxxxx')
+            self.assertFalse(upload('first.mp4', b'video')['reused'])
+
+    def test_legacy_upload_is_deduplicated_and_enriched(self):
+        from src.upload_catalog import read_uploaded_videos, record_upload
+        record = {'original_filename': 'old.mp4', 'uploaded_at': '2026-10-06T12:00:00+08:00', 'path': 'uploads/old.mp4'}
+        (self.wa / record['path']).write_bytes(b'legacy')
+        record_upload(self.wa, record)
+        with TestClient(self.app()) as client:
+            response = client.post('/api/uploads', headers={**self.headers, 'X-Filename': 'new.mp4'}, content=b'legacy')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['reused'])
+        self.assertEqual(response.json()['path'], record['path'])
+        records = read_uploaded_videos(self.wa)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]['size_bytes'], 6)
+        self.assertEqual(len(records[0]['sha256']), 64)
+
+    def test_concurrent_duplicate_uploads_publish_one_record(self):
+        import hashlib
+        from src.upload_catalog import create_upload, record_upload, read_uploaded_videos
+        def upload(number):
+            path, stream, record = create_upload(self.wa, f'{number}.mp4')
+            with stream:
+                stream.write(b'same bytes')
+            record.update(size_bytes=10, sha256=hashlib.sha256(b'same bytes').hexdigest())
+            saved, reused = record_upload(self.wa, record)
+            if reused:
+                path.unlink()
+            return saved['path'], reused
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            results = list(executor.map(upload, range(6)))
+        self.assertEqual(len({path for path, _ in results}), 1)
+        self.assertEqual(sum(reused for _, reused in results), 5)
+        self.assertEqual(len(read_uploaded_videos(self.wa)), 1)
+        self.assertEqual(len(list((self.wa / 'uploads').glob('*.mp4'))), 1)
+
+    def test_cancel_during_upload_publication_keeps_catalogued_file(self):
+        import asyncio
+        from threading import Event
+        from src.upload_catalog import record_upload, read_uploaded_videos
+        app = self.app()
+        endpoint = next(route.endpoint for route in app.routes if getattr(route, 'path', None) == '/api/uploads')
+        started, release = Event(), Event()
+        def publish(workspace, record):
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError('test did not release publication')
+            return record_upload(workspace, record)
+        class Request:
+            scope = {'auth_user': self.a}
+            headers = {'x-filename': 'cancel.mp4'}
+            async def stream(self):
+                yield b'complete upload'
+        async def exercise():
+            task = asyncio.create_task(endpoint(Request()))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 3))
+                task.cancel()
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            finally:
+                release.set()
+        with patch('src.gui.auth_app.record_upload', side_effect=publish):
+            asyncio.run(exercise())
+        records = read_uploaded_videos(self.wa)
+        self.assertEqual(len(records), 1)
+        self.assertEqual((self.wa / records[0]['path']).read_bytes(), b'complete upload')
 
     def test_upload_catalog_tool_and_timestamp_collision(self):
         from datetime import datetime, timezone, timedelta
@@ -132,7 +226,7 @@ class UserPrototypeTests(unittest.TestCase):
                 self.assertEqual(payload['original_filename'], 'xxx.mp4')
                 self.assertEqual(payload['uploaded_at'], '2026-10-06T14:30:25.123+08:00')
                 self.assertEqual(payload['path'], payload['video_ref']['path'])
-                records.append({key: payload[key] for key in ('original_filename', 'uploaded_at', 'path')})
+                records.append({key: payload[key] for key in ('original_filename', 'uploaded_at', 'path', 'sha256', 'size_bytes')})
             self.assertEqual(records[0]['path'], 'uploads/xxx_20261006_143025_123.mp4')
             self.assertNotEqual(records[0]['path'], records[1]['path'])
             self.assertEqual((self.wa / records[0]['path']).read_bytes(), b'first')

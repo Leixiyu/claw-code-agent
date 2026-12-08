@@ -1,7 +1,9 @@
 """User-scoped upload metadata; publish records only after successful writes."""
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from .user_workspace import atomic_json, contained, index_lock
@@ -28,7 +30,7 @@ def create_upload(workspace: Path, filename: str):
     return path, output, record
 
 
-def read_uploaded_videos(workspace: Path) -> list[dict[str, str]]:
+def read_uploaded_videos(workspace: Path) -> list[dict[str, Any]]:
     path = contained(workspace, workspace / CATALOG)
     if not path.exists():
         return []
@@ -48,8 +50,34 @@ def read_uploaded_videos(workspace: Path) -> list[dict[str, str]]:
     return records
 
 
-def record_upload(workspace: Path, record: dict[str, str]) -> None:
+def _file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def record_upload(workspace: Path, record: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Atomically publish or reuse a user-owned file, including legacy uploads.
+
+    Recheck candidate bytes rather than trusting a stale catalog hash. Holding
+    the index lock through publication also deduplicates concurrent requests.
+    """
     with index_lock(workspace):
         records = read_uploaded_videos(workspace)
+        if record.get('sha256'):
+            for existing in records:
+                path = contained(workspace, workspace / existing['path'])
+                try:
+                    matches = (path.is_file() and path.stat().st_size == record['size_bytes']
+                               and _file_digest(path) == record['sha256'])
+                except FileNotFoundError:
+                    continue
+                if matches:
+                    existing.update(sha256=record['sha256'], size_bytes=record['size_bytes'])
+                    atomic_json(contained(workspace, workspace / CATALOG), records)
+                    return existing, True
         records.append(record)
         atomic_json(contained(workspace, workspace / CATALOG), records)
+        return record, False
