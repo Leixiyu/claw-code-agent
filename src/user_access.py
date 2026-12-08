@@ -21,6 +21,7 @@ USER_AVAILABLE = {
     ('http', 'GET /api/state'),
     ('http', 'GET /api/usage'),
     ('http', 'GET /api/usage/requests'),
+    ('http', 'GET /api/uploads/video'),
     ('http', 'GET /health'),
     ('http', 'POST /api/auth/login'),
     ('http', 'POST /api/auth/logout'),

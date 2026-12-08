@@ -228,7 +228,8 @@
       </section>
 
       <footer id="composer" class="composer" data-view-name="chat">
-        <div id="upload-status-list" class="upload-status-list" aria-live="polite" aria-label="视频上传状态" hidden></div>
+        <div class="composer-shell">
+        <div id="upload-status-list" class="upload-status-list" aria-live="polite" aria-label="待发送视频附件" hidden></div>
         <div id="paste-chips" class="paste-chips" hidden></div>
         <div class="composer-inner">
           <textarea
@@ -259,6 +260,7 @@
             </div>
           </div>
           <button id="send-btn" data-api="POST /api/chat/stream" type="button" class="btn-send" title="发送">发送</button>
+        </div>
         </div>
         <div class="composer-meta">
           <span id="usage-meta"></span>

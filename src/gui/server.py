@@ -15,7 +15,7 @@ from typing import Any, Callable
 from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 # Sentinel for "field not provided" — lets callers distinguish "leave as-is"
@@ -404,10 +404,21 @@ class SessionRenameRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 
 
+class VideoAttachmentPayload(BaseModel):
+    path: str = Field(min_length=1, max_length=1024)
+
+
 class ChatRequest(BaseModel):
-    prompt: str = Field(min_length=1)
+    prompt: str = ''
     resume_session_id: str | None = None
     pasted_contents: dict[int, PastedContentPayload] = Field(default_factory=dict)
+    video_attachments: list[VideoAttachmentPayload] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode='after')
+    def require_message_or_video(self):
+        if not self.prompt and not self.video_attachments:
+            raise ValueError('Prompt or video attachment is required')
+        return self
 
 
 class StateUpdate(BaseModel):
@@ -681,8 +692,10 @@ def create_user_app(state: AgentState) -> FastAPI:
     # ------------- chat ------------------------------------------------------
     def _chat_prompt(request: ChatRequest) -> str:
         prompt = request.prompt.strip()
-        if not prompt:
+        if not prompt and not request.video_attachments:
             raise HTTPException(status_code=400, detail='Prompt is empty')
+        if request.video_attachments and prompt.startswith('/'):
+            raise HTTPException(status_code=400, detail='请将视频附件与普通消息一起发送，不要附在斜杠命令上。')
 
         if request.pasted_contents:
             store = {
@@ -707,9 +720,28 @@ def create_user_app(state: AgentState) -> FastAPI:
             agent = state.agent
             previous_callback = agent.on_tool_start
             previous_model_callback = agent.on_model_start
+            previous_user_metadata = agent.user_message_metadata
             agent.on_tool_start = on_tool_start
             agent.on_model_start = on_tool_start
+            agent.user_message_metadata = {}
             try:
+                if request.video_attachments:
+                    from ..upload_catalog import resolve_uploaded_video
+                    attachments = []
+                    seen = set()
+                    for attachment in request.video_attachments:
+                        if attachment.path in seen:
+                            continue
+                        try:
+                            _, record = resolve_uploaded_video(state.cwd, attachment.path)
+                        except (FileNotFoundError, ValueError):
+                            raise HTTPException(404, 'Uploaded video not found') from None
+                        seen.add(attachment.path)
+                        attachments.append({'path': record['path'], 'name': record['original_filename']})
+                    agent.user_message_metadata = {'gui_video_attachments': attachments, 'gui_display_content': prompt}
+                    prompt = (prompt or '我上传了视频，请先询问我希望如何处理。') + '\n\n本条消息附带的视频引用：\n' + json.dumps(
+                        [{'name': item['name'], 'video_ref': {'type': 'upload_file', 'path': item['path']}}
+                         for item in attachments], ensure_ascii=False)
                 if request.resume_session_id is not None:
                     try:
                         stored = read_agent_session(
@@ -743,6 +775,7 @@ def create_user_app(state: AgentState) -> FastAPI:
             finally:
                 agent.on_tool_start = previous_callback
                 agent.on_model_start = previous_model_callback
+                agent.user_message_metadata = previous_user_metadata
 
     @app.post('/api/chat')
     async def chat(request: ChatRequest) -> dict[str, Any]:

@@ -75,3 +75,12 @@ test('internal context does not become a new user-turn boundary when rendering r
   ]});
   assert.deepEqual(messages.map(entry => entry.content), ['已收到请求', '处理完成']);
 });
+
+test('history renders attachment metadata separately instead of exposing injected video paths', () => {
+  const {context, messages} = fixture();
+  context.renderTranscriptEntry({role: 'user', content: '请标注\n本条消息附带的视频引用：uploads/a.mp4', metadata: {
+    gui_display_content: '请标注', gui_video_attachments: [{name: 'a.mp4', path: 'uploads/a.mp4'}],
+  }});
+  assert.equal(messages[0].content, '请标注');
+  assert.equal(messages[0].attachments[0].name, 'a.mp4');
+});

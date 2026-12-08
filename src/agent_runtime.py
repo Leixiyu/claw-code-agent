@@ -134,6 +134,7 @@ class LocalCodingAgent:
     worktree_runtime: WorktreeRuntime | None = None
     on_tool_start: Callable[[dict[str, Any]], None] | None = field(default=None, repr=False)
     on_model_start: Callable[[dict[str, Any]], None] | None = field(default=None, repr=False)
+    user_message_metadata: dict[str, Any] = field(default_factory=dict, repr=False)
     authenticated_user_id: str | None = None
     usage_ledger: Any = field(default=None, repr=False)
     usage_run_id: str = field(default="", init=False, repr=False)
@@ -568,8 +569,11 @@ class LocalCodingAgent:
         )
         if session.preview is None:
             from .session_catalog import normalize_preview
-            session.preview = normalize_preview(prompt) if not prompt.lstrip().startswith('/') else ''
-        session.append_user(effective_prompt)
+            preview_prompt = self.user_message_metadata.get('gui_display_content', prompt)
+            if not preview_prompt and self.user_message_metadata.get('gui_video_attachments'):
+                preview_prompt = '视频附件：' + '、'.join(item['name'] for item in self.user_message_metadata['gui_video_attachments'])
+            session.preview = normalize_preview(preview_prompt) if not prompt.lstrip().startswith('/') else ''
+        session.append_user(effective_prompt, metadata=self.user_message_metadata)
         self.last_session = session
         self.active_session_id = session_id
         self.tool_context = replace(self.tool_context, business_session_id=session_id)

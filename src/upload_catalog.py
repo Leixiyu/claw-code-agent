@@ -58,6 +58,16 @@ def _file_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
+def resolve_uploaded_video(workspace: Path, relative_path: str) -> tuple[Path, dict[str, Any]]:
+    """Resolve only a published, existing upload belonging to this user."""
+    for record in read_uploaded_videos(workspace):
+        if record['path'] == relative_path:
+            path = contained(workspace, workspace / relative_path)
+            if path.is_file():
+                return path, record
+    raise FileNotFoundError('Uploaded video not found')
+
+
 def record_upload(workspace: Path, record: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     """Atomically publish or reuse a user-owned file, including legacy uploads.
 

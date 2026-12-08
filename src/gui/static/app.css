@@ -701,20 +701,23 @@ body {
   flex: 0 0 auto;
 }
 
-.composer-inner {
+.composer-shell {
   max-width: 820px;
   margin: 0 auto;
-  display: flex;
-  gap: 10px;
-  align-items: flex-end;
-  background: var(--bg-elev);
+  background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 8px 8px 8px 14px;
+  border-radius: 16px;
+  padding: 12px;
   transition: border-color 0.12s ease;
 }
 
-.composer-inner:focus-within {
+.composer-inner {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.composer-shell:focus-within {
   border-color: var(--accent);
 }
 
@@ -1354,28 +1357,37 @@ body {
 
 .upload-status-list {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 180px;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-height: 230px;
   overflow-y: auto;
   margin-bottom: 10px;
 }
-.upload-status {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 8px 12px;
+.video-attachment {
+  position: relative;
+  flex: 0 0 172px;
+  width: 172px;
+  max-width: 100%;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev);
+  border-radius: 12px;
+  background: var(--bg);
+  overflow: hidden;
   color: var(--text-dim);
   font-size: 12px;
-  overflow-wrap: anywhere;
 }
-.upload-filename { color: var(--text); font-weight: 600; }
-.upload-status[data-state="success"] { background: var(--tool-soft); color: var(--tool); }
-.upload-status[data-state="error"] { background: var(--error-soft); color: var(--error); }
-.upload-status[data-state="uncertain"] { background: var(--accent-soft); color: var(--accent); }
+.attachment-preview { height: 96px; position: relative; background: var(--bg-soft); }
+.attachment-preview video { width: 100%; height: 100%; object-fit: cover; position: relative; display: block; }
+.attachment-fallback { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-muted); }
+.attachment-filename { padding: 8px 10px; color: var(--text); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.attachment-filename::before { content: '▻ '; color: var(--accent); }
+.attachment-status { display: block; padding: 0 10px 8px; font-size: 11px; overflow-wrap: anywhere; }
+.video-attachment[data-state="success"] .attachment-status { color: var(--tool); }
+.video-attachment[data-state="error"] .attachment-status { color: var(--error); }
+.video-attachment[data-state="uncertain"] .attachment-status { color: var(--accent); }
+.attachment-remove { position: absolute; top: 5px; right: 5px; border: 1px solid var(--border); background: var(--bg); color: var(--text); width: 24px; height: 24px; border-radius: 50%; cursor: pointer; font-size: 18px; line-height: 20px; }
+.attachment-remove:disabled { opacity: .4; cursor: wait; }
+.attachment-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.message-attachments { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
 .thinking-indicator {
   display: flex;
   align-items: center;

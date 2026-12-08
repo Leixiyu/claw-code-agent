@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import inspect
+import mimetypes
 import os
 from urllib.parse import unquote, urlsplit
 
@@ -12,13 +13,13 @@ from typing import Literal
 
 from .api_errors import install_error_handlers, error_response
 from ..user_access import user_can_http, user_capabilities
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.requests import Request as ScopeRequest
 
 from ..auth_runtime import AuthenticationError, AuthStore
 from ..user_workspace import contained, initialize_user
-from ..upload_catalog import create_upload, record_upload
+from ..upload_catalog import create_upload, record_upload, resolve_uploaded_video
 from ..user_agent import user_prompt, user_tools, user_runtime_config
 
 
@@ -103,6 +104,19 @@ def create_authenticated_app(template, auth_store=None):
         response = JSONResponse({'logged_out': True})
         response.delete_cookie('harness_session')
         return response
+
+    @app.get('/api/uploads/video')
+    async def uploaded_video(request: Request, path: str = Query(min_length=1, max_length=1024)):
+        workspace = initialize_user(root, request.scope['auth_user']['user_id'])
+        try:
+            video, _ = await asyncio.to_thread(resolve_uploaded_video, workspace, path)
+        except (FileNotFoundError, ValueError):
+            raise HTTPException(404, 'Uploaded video not found') from None
+        media_type = mimetypes.guess_type(video.name)[0] or 'application/octet-stream'
+        if not media_type.startswith('video/'):
+            media_type = 'application/octet-stream'
+        return FileResponse(video, media_type=media_type,
+                            headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
 
     @app.post('/api/uploads')
     async def upload(request: Request):

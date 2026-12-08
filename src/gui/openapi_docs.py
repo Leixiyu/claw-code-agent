@@ -29,7 +29,10 @@ OPERATIONS = {
     ('post', '/api/chat'): ('对话', '发送消息',
         '不传 resume_session_id 时，首条普通消息创建新会话；传入时继续已保存会话。'
         'usage 是会话累计量，run_usage 是本次执行增量，用户历史总量请查询 /api/usage。'
-        'pasted_contents 用于展开粘贴文本引用。示例 /help 不调用模型。'),
+        'pasted_contents 用于展开粘贴文本引用。video_attachments 为独立视频附件数组，每项包含上传接口返回的 path，最多 100 个；'
+        '只能引用当前用户已上传且仍存在的文件。可只发附件，不能将附件附在斜杠命令上。示例 /help 不调用模型。'),
+    ('get', '/api/uploads/video'): ('文件上传', '预览已上传视频',
+        '通过 path 查询参数读取当前登录用户的已上传视频，供附件卡片预览。文件不存在或不属于当前用户时返回 404。'),
     ('post', '/api/chat/stream'): ('对话', '发送消息并接收事件流',
         '请求体与 /api/chat 相同。响应为逐行 JSON（NDJSON），不是 SSE，也不是逐 Token 文本流。'
         '事件包括 heartbeat、model_start、tool_start、result（结果在 data 中）、error。'
@@ -156,6 +159,8 @@ def _describe_operation(method, path, operation):
         codes.update({404, 409, 413, 502})
     if path == '/api/uploads':
         codes.update({400, 413})
+    if path == '/api/uploads/video':
+        codes.add(404)
     for code in codes:
         responses[str(code)] = _json_response(STATUS_CODES[code], _ref('HarnessError'))
     response_name = {
@@ -191,6 +196,9 @@ def _describe_operation(method, path, operation):
             'sha256': {'type': 'string'},
             'reused': {'type': 'boolean', 'description': '是否复用当前用户已有的相同内容文件'},
             'size_bytes': {'type': 'integer'}}})
+    if path == '/api/uploads/video':
+        responses['200'] = {'description': '视频二进制；需要当前用户身份认证', 'content': {
+            'video/mp4': {'schema': {'type': 'string', 'format': 'binary'}}}}
     if path == '/api/chat/stream':
         responses['200'] = {'description': '逐行解析；遇到 result 或 error 结束', 'content': {
             'application/x-ndjson': {'schema': {'type': 'string'},

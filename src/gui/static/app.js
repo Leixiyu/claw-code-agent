@@ -11,6 +11,7 @@ const State = {
   activeSessionId: null,   // the session we will resume on next send
   isBusy: false,
   uploadEntries: new Map(),
+  uploadPreviewUrls: new Set(),
   paletteMode: null,       // "slash" | "skills" | null
   // Pasted content keyed by ref id.  Cleared after each send.  Mirrors the
   // npm front-end's `[Pasted text #N]` collapsing — large pastes never sit
@@ -251,6 +252,7 @@ function setBusy(busy) {
     const control = document.getElementById(id);
     if (control) control.disabled = busy;
   }
+  document.querySelectorAll('.attachment-remove').forEach(button => { button.disabled = busy; });
   if (busy) setStatus("busy", "处理中");
 }
 
@@ -288,6 +290,8 @@ function startThinking() {
 }
 
 function clearUploadLabels() {
+  for (const url of State.uploadPreviewUrls) URL.revokeObjectURL(url);
+  State.uploadPreviewUrls.clear();
   State.uploadEntries.clear();
   const list = document.getElementById('upload-status-list');
   list.replaceChildren();
@@ -316,7 +320,47 @@ function avatarFor(role) {
   return "•";
 }
 
-function appendMessage({ role, content, html }) {
+function videoPreviewUrl(path) {
+  return `/api/uploads/video?path=${encodeURIComponent(path)}`;
+}
+
+function createVideoCard(name, sourceUrl) {
+  const row = document.createElement('div');
+  row.className = 'video-attachment';
+  const preview = document.createElement('div');
+  preview.className = 'attachment-preview';
+  const fallback = document.createElement('span');
+  fallback.className = 'attachment-fallback';
+  fallback.textContent = '▻ 视频';
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'metadata';
+  video.setAttribute('aria-label', `${name} 视频预览`);
+  video.onloadedmetadata = () => {
+    if (Number.isFinite(video.duration) && video.duration > 0.1) video.currentTime = 0.1;
+  };
+  video.onloadeddata = () => { fallback.hidden = true; };
+  video.onerror = () => { video.hidden = true; fallback.hidden = false; };
+  video.src = sourceUrl;
+  preview.append(fallback, video);
+  const filename = document.createElement('div');
+  filename.className = 'attachment-filename';
+  filename.textContent = name;
+  filename.title = name;
+  row.append(preview, filename);
+  return {row, filename, video};
+}
+
+function selectedVideoAttachments() {
+  const unique = new Map();
+  for (const entry of State.uploadEntries.values()) {
+    if (entry.path) unique.set(entry.path, {path: entry.path, name: entry.name});
+  }
+  return [...unique.values()];
+}
+
+function appendMessage({ role, content, html, attachments = [] }) {
   hideWelcome();
   const wrap = document.createElement("div");
   wrap.className = `message ${role}`;
@@ -333,6 +377,14 @@ function appendMessage({ role, content, html }) {
     body.textContent = content;
   } else {
     body.innerHTML = renderMarkdown(content);
+  }
+  if (role === 'user' && attachments.length) {
+    const cards = document.createElement('div');
+    cards.className = 'message-attachments';
+    for (const attachment of attachments) {
+      cards.appendChild(createVideoCard(attachment.name, videoPreviewUrl(attachment.path)).row);
+    }
+    body.prepend(cards);
   }
   wrap.appendChild(avatar);
   wrap.appendChild(body);
@@ -806,7 +858,11 @@ function renderTranscriptEntry(entry) {
   if (!entry || !entry.role) return;
   if (entry.role === "system" || isInternalContextEntry(entry)) return;
   if (entry.role === "user") {
-    appendMessage({ role: "user", content: entry.content || "" });
+    const attachments = entry.metadata?.gui_video_attachments;
+    const hasAttachments = Array.isArray(attachments) && attachments.length > 0 &&
+      typeof entry.metadata?.gui_display_content === 'string';
+    appendMessage({ role: "user", content: hasAttachments ? entry.metadata.gui_display_content : entry.content || "",
+      attachments: hasAttachments ? attachments : [] });
     return;
   }
   if (entry.role === "assistant") {
@@ -1029,8 +1085,13 @@ async function streamChat(payload, onProgress) {
 async function send() {
   if (State.isBusy) return;
   const prompt = els.input.value.trim();
-  if (!prompt) return;
-  appendMessage({ role: "user", content: prompt });
+  const attachments = selectedVideoAttachments();
+  if (!prompt && !attachments.length) return;
+  if (attachments.length > 100) {
+    setStatus('error', '每条消息最多附带 100 个视频，请移除部分附件。');
+    return;
+  }
+  appendMessage({ role: "user", content: prompt, attachments });
   els.input.value = "";
   autoSizeInput();
   setBusy(true);
@@ -1045,6 +1106,7 @@ async function send() {
       prompt,
       resume_session_id: State.activeSessionId || null,
       pasted_contents: pastedContents,
+      ...(attachments.length ? {video_attachments: attachments.map(({path}) => ({path}))} : {}),
     };
     const data = await streamChat(payload, (event) => {
       if (event.type === 'tool_start') {
@@ -2754,16 +2816,30 @@ async function uploadVideos(files) {
       previous.status.textContent = `${previous.message} · 该视频已在上传列表中`;
       continue;
     }
-    const row = document.createElement('div');
-    row.className = 'upload-status';
-    const name = document.createElement('span');
-    name.className = 'upload-filename';
-    name.textContent = file.name;
+    const previewUrl = URL.createObjectURL(file);
+    State.uploadPreviewUrls.add(previewUrl);
+    const {row} = createVideoCard(file.name, previewUrl);
     const status = document.createElement('span');
+    status.className = 'attachment-status';
     status.textContent = '等待上传';
-    row.append(name, status);
+    row.appendChild(status);
     list.appendChild(row);
-    const entry = {file, key, row, status, message: '等待上传'};
+    const entry = {file, key, row, status, name: file.name, message: '等待上传'};
+    const remove = document.createElement('button');
+    remove.className = 'attachment-remove';
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `移除附件 ${file.name}`);
+    remove.title = '从本条消息移除，不删除已上传的视频';
+    remove.onclick = () => {
+      if (State.isBusy) return;
+      if (State.uploadEntries.get(key) === entry) State.uploadEntries.delete(key);
+      URL.revokeObjectURL(previewUrl);
+      State.uploadPreviewUrls.delete(previewUrl);
+      row.remove();
+      list.hidden = !list.children.length;
+    };
+    row.appendChild(remove);
     State.uploadEntries.set(key, entry);
     queue.push(entry);
   }
@@ -2785,11 +2861,8 @@ async function uploadVideos(files) {
         if (!payload.video_ref?.path) throw new Error('上传响应缺少文件引用');
         row.dataset.state = 'success';
         entry.message = status.textContent = payload.reused ? '✓ 已上传过，已使用现有文件' : '✓ 上传成功';
-        const reference = `视频：${payload.video_ref.path}`;
-        if (!els.input.value.split('\n').includes(reference)) {
-          els.input.value += `${els.input.value ? '\n' : ''}${reference}`;
-        }
-        autoSizeInput();
+        entry.path = payload.video_ref.path;
+        entry.name = payload.original_filename || file.name;
       } catch (error) {
         failed = true;
         const uncertain = !error.status || error.status >= 500;

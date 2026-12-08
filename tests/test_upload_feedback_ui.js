@@ -19,9 +19,10 @@ function fixture(respond) {
   const node = id => { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); };
   const calls = [], timers = new Map(), listeners = new Map();
   const ctx = {
-    State: {isBusy: false, uploadEntries: new Map(), pastedContents: {}},
+    State: {isBusy: false, uploadEntries: new Map(), uploadPreviewUrls: new Set(), pastedContents: {}},
     els: Object.fromEntries(['chat', 'input', 'sendBtn', 'newSessionBtn', 'clearBtn', 'statusDot', 'statusText', 'usageMeta'].map(k => [k, element()])),
-    document: {createElement: element, getElementById: node},
+    document: {createElement: element, getElementById: node, querySelectorAll: () => []},
+    URL: {createObjectURL: file => `blob:${file.name}`, revokeObjectURL: url => calls.push({revoked: url})},
     Date, autoSizeInput() {}, setInterval(fn) { timers.set(1, fn); return 1; }, clearInterval(id) { timers.delete(id); },
     window: {addEventListener(k, fn) {listeners.set(k, fn);}, removeEventListener(k) {listeners.delete(k);},
       async harnessFetch(url, options) { calls.push(options); return respond(options.body, ctx); },
@@ -30,10 +31,12 @@ function fixture(respond) {
   };
   vm.createContext(ctx);
   vm.runInContext(source.slice(source.indexOf('function setStatus('), source.indexOf('function clearChat(')) +
+    source.slice(source.indexOf('function videoPreviewUrl('), source.indexOf('function appendMessage(')) +
     source.slice(source.indexOf('async function uploadVideos('), source.indexOf('function initVideoUpload(')), ctx);
   return {ctx, calls, timers, listeners, list: node('upload-status-list'), nodes};
 }
 const file = (name, size = 5) => ({name, size, lastModified: 100});
+const statusOf = row => row.children.find(child => child.className === 'attachment-status');
 
 test('duplicate selections are skipped and successful labels persist until sending', async () => {
   const f = fixture((video, ctx) => {
@@ -44,14 +47,16 @@ test('duplicate selections are skipped and successful labels persist until sendi
   await f.ctx.uploadVideos([file('a.mp4'), file('a.mp4')]);
   assert.equal(f.calls.length, 1);
   assert.equal(f.list.children.length, 1);
-  assert.equal(f.list.children[0].children[1].textContent, '✓ 上传成功');
+  assert.equal(statusOf(f.list.children[0]).textContent, '✓ 上传成功');
   await f.ctx.uploadVideos([file('a.mp4')]);
   assert.equal(f.calls.length, 1);
-  assert.match(f.list.children[0].children[1].textContent, /已在上传列表中/);
+  assert.match(statusOf(f.list.children[0]).textContent, /已在上传列表中/);
   assert.equal(f.ctx.els.sendBtn.disabled, false);
   f.ctx.clearUploadLabels();
   assert.equal(f.list.children.length, 0);
   assert.equal(f.ctx.State.uploadEntries.size, 0);
+  assert.equal(f.ctx.State.uploadPreviewUrls.size, 0);
+  assert.equal(f.calls.at(-1).revoked, 'blob:a.mp4');
 });
 
 test('partial failures continue, network failures are uncertain, reuse adds one reference', async () => {
@@ -63,9 +68,11 @@ test('partial failures continue, network failures are uncertain, reuse adds one 
   await f.ctx.uploadVideos(['bad.mp4', 'unknown.mp4', 'ok.mp4', 'renamed.mp4'].map(n => file(n)));
   assert.equal(f.calls.length, 4);
   assert.deepEqual(f.list.children.map(n => n.dataset.state), ['error', 'uncertain', 'success', 'success']);
-  assert.match(f.list.children[1].children[1].textContent, /上传结果未确认/);
-  assert.match(f.list.children[2].children[1].textContent, /已使用现有文件/);
-  assert.equal(f.ctx.els.input.value, '视频：uploads/existing.mp4');
+  assert.match(statusOf(f.list.children[1]).textContent, /上传结果未确认/);
+  assert.match(statusOf(f.list.children[2]).textContent, /已使用现有文件/);
+  assert.equal(f.ctx.els.input.value, '');
+  assert.equal(f.ctx.selectedVideoAttachments().length, 1);
+  assert.equal(f.ctx.selectedVideoAttachments()[0].path, 'uploads/existing.mp4');
   assert.equal(f.ctx.State.isBusy, false);
   assert.match(f.ctx.els.statusText.textContent, /部分视频/);
 });
@@ -95,6 +102,43 @@ test('unlocking controls does not overwrite an error state', () => {
   f.ctx.setBusy(false);
   assert.equal(f.ctx.els.statusText.textContent, '模型连接超时');
   assert.equal(f.ctx.els.sendBtn.disabled, false);
+});
+
+test('attachment cards leave typed text untouched and removing a card does not delete the upload', async () => {
+  const f = fixture(() => ({video_ref: {path: 'uploads/a.mp4'}, original_filename: 'a.mp4'}));
+  f.ctx.els.input.value = '请标注这些视频';
+  await f.ctx.uploadVideos([file('a.mp4')]);
+  assert.equal(f.ctx.els.input.value, '请标注这些视频');
+  assert.equal(f.ctx.selectedVideoAttachments().length, 1);
+  const card = f.list.children[0];
+  assert.equal(card.children[0].children[1].src, 'blob:a.mp4');
+  card.children.find(child => child.className === 'attachment-remove').onclick();
+  assert.equal(f.ctx.selectedVideoAttachments().length, 0);
+  assert.equal(f.list.hidden, true);
+  assert.equal(f.ctx.els.input.value, '请标注这些视频');
+  assert.equal(f.calls.filter(call => call.method).length, 1);
+  assert.equal(f.calls[0].method, 'POST');
+});
+
+test('sending attachments separately supports both text and attachment-only messages', async () => {
+  for (const prompt of ['请标注', '']) {
+    const f = fixture(() => ({video_ref: {path: 'uploads/a.mp4'}, original_filename: 'a.mp4'}));
+    await f.ctx.uploadVideos([file('a.mp4')]);
+    let sent, displayed;
+    Object.assign(f.ctx, {
+      appendMessage(message) { displayed = message; },
+      async streamChat(payload) { sent = payload; return {turns: 1, tool_calls: 0}; },
+      applyConversationResult() {}, renderRunResult() {}, clearPasteStash() {}, async loadSessions() {},
+    });
+    vm.runInContext(source.slice(source.indexOf('async function send()'), source.indexOf('function renderRunResult(')), f.ctx);
+    f.ctx.els.input.value = prompt;
+    await f.ctx.send();
+    assert.equal(sent.prompt, prompt);
+    assert.equal(sent.video_attachments[0].path, 'uploads/a.mp4');
+    assert.equal(displayed.content, prompt);
+    assert.equal(displayed.attachments[0].name, 'a.mp4');
+    assert.equal(f.ctx.State.uploadEntries.size, 0);
+  }
 });
 
 test('send clears thinking on both final response and failure without changing the payload', async () => {
