@@ -728,7 +728,7 @@ async function openSession(sessionId) {
       renderTranscriptEntry(msg);
     }
     renderSessions();
-    finalStatus = ["ready", `历史对话 ${sessionId.slice(0, 8)}…`];
+    finalStatus = ["ready", "等待输入"];
   } catch (e) {
     finalStatus = ["error", `session: ${e.message}`];
   } finally {
@@ -793,9 +793,18 @@ function applyConversationResult(data) {
 // ---------------------------------------------------------------------------
 // Transcript rendering
 // ---------------------------------------------------------------------------
+function isInternalContextEntry(entry) {
+  // Use Harness-owned identifiers, never text matching: users may quote the
+  // reminder themselves. Older sessions keep this ID only in metadata.
+  return entry?.role === 'user' && (
+    entry.message_id === 'user_context_0' ||
+    entry.metadata?.lineage_id === 'user_context_0'
+  );
+}
+
 function renderTranscriptEntry(entry) {
   if (!entry || !entry.role) return;
-  if (entry.role === "system") return;
+  if (entry.role === "system" || isInternalContextEntry(entry)) return;
   if (entry.role === "user") {
     appendMessage({ role: "user", content: entry.content || "" });
     return;
@@ -1076,7 +1085,7 @@ function renderRunResult(data) {
   const transcript = data.transcript || [];
   let lastUserIndex = -1;
   for (let i = transcript.length - 1; i >= 0; i--) {
-    if (transcript[i].role === "user") {
+    if (transcript[i].role === "user" && !isInternalContextEntry(transcript[i])) {
       lastUserIndex = i;
       break;
     }
