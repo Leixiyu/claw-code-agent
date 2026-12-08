@@ -76,8 +76,12 @@ test('thinking is ephemeral, survives progress movement, and releases its timer'
   assert.equal(f.ctx.els.chat.children[0].children[0].textContent, '思考中...');
   assert.equal(f.timers.size, 1);
   f.ctx.els.chat.appendChild(element());
-  thinking.moveToBottom();
+  thinking.setPhase({type: 'tool_start', message: '正在查看目录…'});
   assert.equal(f.ctx.els.chat.children.at(-1).className, 'thinking-indicator');
+  assert.equal(f.ctx.els.chat.children.at(-1).children[0].textContent, '正在查看目录…');
+  thinking.setPhase({type: 'model_start'});
+  assert.equal(f.ctx.els.chat.children.at(-1).children[0].textContent, '思考中...');
+  assert.equal(f.timers.size, 1);
   thinking.stop(); thinking.stop();
   assert.equal(f.timers.size, 0);
   assert.equal(f.listeners.size, 0);
@@ -102,7 +106,13 @@ test('send clears thinking on both final response and failure without changing t
       async streamChat(payload, progress) {
         payloads.push(payload);
         assert.equal(f.timers.size, 1);
-        progress({message: '正在查看目录…'});
+        assert.equal(f.ctx.els.statusText.textContent, '处理中');
+        progress({type: 'tool_start', message: '正在查看目录…'});
+        assert.equal(f.ctx.els.statusText.textContent, '处理中');
+        assert.equal(f.ctx.els.chat.children.at(-1).children[0].textContent, '正在查看目录…');
+        assert.equal(f.ctx.els.sendBtn.disabled, true);
+        progress({type: 'model_start'});
+        assert.equal(f.ctx.els.chat.children.at(-1).children[0].textContent, '思考中...');
         if (fail) throw new Error('模型连接超时');
         return {turns: 1, tool_calls: 1};
       },
@@ -115,7 +125,9 @@ test('send clears thinking on both final response and failure without changing t
     assert.deepEqual(Object.keys(payloads[0]).sort(), ['pasted_contents', 'prompt', 'resume_session_id']);
     assert.equal(f.timers.size, 0);
     assert.equal(f.ctx.State.isBusy, false);
-    assert.equal(f.ctx.els.statusText.textContent, fail ? '模型连接超时' : 'Ready');
+    assert.equal(f.ctx.els.statusText.textContent, fail ? '请求失败' : '等待输入');
+    assert.equal(rendered.filter(entry => entry.role === 'progress').length, 1);
+    if (fail) assert.equal(rendered.find(entry => entry.role === 'error').content, '模型连接超时');
     assert.equal(rendered.includes('final'), !fail);
   }
 });

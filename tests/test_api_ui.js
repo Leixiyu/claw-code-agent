@@ -36,6 +36,20 @@ test('failed fetch is not automatically resubmitted', async () => {
   await assert.rejects(context.window.harnessFetch('/api/chat', {method:'POST'}), /请勿直接重复提交/);
   assert.equal(calls,1);
 });
+test('stream forwards model and tool phases in order, ignoring heartbeats', async () => {
+  const phases = [], encoder = new TextEncoder();
+  const lines = [
+    {type: 'model_start'}, {type: 'tool_start', message: '正在查看目录…'},
+    {type: 'heartbeat'}, {type: 'model_start'}, {type: 'result', data: {final_output: '完成'}},
+  ];
+  const {context} = fixture(async () => ({ok: true, body: {getReader: () => ({
+    read: async () => ({done: false, value: encoder.encode(lines.map(x => JSON.stringify(x)).join('\n') + '\n')}),
+    cancel: async () => {}, releaseLock() {},
+  })}}));
+  const result = await context.streamChat({}, event => phases.push(event.type));
+  assert.deepEqual(phases, ['model_start', 'tool_start', 'model_start']);
+  assert.equal(result.final_output, '完成');
+});
 test('successful response with explicit backend error cannot appear successful', async () => {
   const {context}=fixture(async()=>{});
   await assert.rejects(context.window.harnessReadResponse({ok:true,status:200,json:async()=>({error:'backend failed'})}), /backend failed/);

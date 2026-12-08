@@ -75,14 +75,17 @@ class GuiServerTests(unittest.TestCase):
             client, state = _build_client(Path(d))
             old_callback = lambda event: None
             state.agent.on_tool_start = old_callback
+            state.agent.on_model_start = old_callback
             result = AgentRunResult(final_output='ok', turns=1, tool_calls=1, transcript=())
 
             def run(prompt):
                 self.assertEqual(prompt, 'before expanded after')
+                state.agent.on_model_start({'type': 'model_start', 'message': '思考中...'})
                 state.agent.on_tool_start({
                     'type': 'tool_start', 'tool_name': 'list_dir',
                     'tool_call_id': 'call_1', 'message': '正在查看目录…',
                 })
+                state.agent.on_model_start({'type': 'model_start', 'message': '思考中...'})
                 return result
 
             with patch.object(state.agent, 'run', side_effect=run):
@@ -93,12 +96,13 @@ class GuiServerTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn('application/x-ndjson', response.headers['content-type'])
             events = [json.loads(line) for line in response.text.splitlines()]
-            self.assertEqual([event['type'] for event in events], ['tool_start', 'result'])
-            self.assertEqual(events[0]['message'], '正在查看目录…')
+            self.assertEqual([event['type'] for event in events], ['model_start', 'tool_start', 'model_start', 'result'])
+            self.assertEqual(events[1]['message'], '正在查看目录…')
             with patch.object(state.agent, 'run', return_value=result):
                 legacy = client.post('/api/chat', json={'prompt': 'test'}).json()
             self.assertEqual(events[-1]['data'], legacy)
             self.assertIs(state.agent.on_tool_start, old_callback)
+            self.assertIs(state.agent.on_model_start, old_callback)
 
     def test_chat_stream_error_restores_callback(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -113,6 +117,7 @@ class GuiServerTests(unittest.TestCase):
             self.assertEqual(event['error_type'], 'RuntimeError')
             self.assertNotIn('test failure', response.text)
             self.assertIsNone(state.agent.on_tool_start)
+            self.assertIsNone(state.agent.on_model_start)
 
     def test_chat_stream_validates_prompt_and_reports_missing_resume(self) -> None:
         with tempfile.TemporaryDirectory() as d:

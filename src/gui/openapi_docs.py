@@ -32,7 +32,8 @@ OPERATIONS = {
         'pasted_contents 用于展开粘贴文本引用。示例 /help 不调用模型。'),
     ('post', '/api/chat/stream'): ('对话', '发送消息并接收事件流',
         '请求体与 /api/chat 相同。响应为逐行 JSON（NDJSON），不是 SSE，也不是逐 Token 文本流。'
-        '事件包括 heartbeat、tool_start、result（结果在 data 中）、error。'
+        '事件包括 heartbeat、model_start、tool_start、result（结果在 data 中）、error。'
+        'model_start 表示开始等待模型响应，tool_start 表示开始执行工具；两者仅供界面显示。'
         '流开始后的失败仍使用 HTTP 200，必须检查 error 事件的 code/message/status；'
         '认证及请求参数错误在流开始前返回普通 HTTP JSON 错误。断线不会取消已提交的执行，请勿盲目重发。'),
     ('post', '/api/clear'): ('对话', '清除运行状态',

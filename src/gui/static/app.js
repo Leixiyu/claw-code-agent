@@ -251,7 +251,7 @@ function setBusy(busy) {
     const control = document.getElementById(id);
     if (control) control.disabled = busy;
   }
-  if (busy) setStatus("busy", "思考中...");
+  if (busy) setStatus("busy", "处理中");
 }
 
 // Ephemeral UI only: never included in the request or saved transcript.
@@ -277,7 +277,14 @@ function startThinking() {
     window.removeEventListener('pagehide', stop);
   };
   window.addEventListener('pagehide', stop, {once: true});
-  return {stop, moveToBottom: () => els.chat.appendChild(notice)};
+  return {
+    stop,
+    setPhase: (event) => {
+      label.textContent = event.type === 'tool_start' ? event.message : '思考中...';
+      els.chat.appendChild(notice);
+      els.chat.scrollTop = els.chat.scrollHeight;
+    },
+  };
 }
 
 function clearUploadLabels() {
@@ -995,7 +1002,7 @@ async function streamChat(payload, onProgress) {
       for (const line of lines) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
-        if (event.type === "tool_start") onProgress(event);
+        if (event.type === "tool_start" || event.type === "model_start") onProgress(event);
         if (event.type === "result") {
           if (event.data?.error) throw window.harnessError(event.data);
           return event.data;
@@ -1031,11 +1038,11 @@ async function send() {
       pasted_contents: pastedContents,
     };
     const data = await streamChat(payload, (event) => {
-      const message = appendMessage({ role: "progress", content: "" });
-      message.querySelector(".body").textContent = event.message;
-      els.chat.scrollTop = els.chat.scrollHeight;
-      setStatus("busy", event.message);
-      thinking.moveToBottom();
+      if (event.type === 'tool_start') {
+        const message = appendMessage({ role: "progress", content: "" });
+        message.querySelector(".body").textContent = event.message;
+      }
+      thinking.setPhase(event);
     });
     // Render tool calls + final response from the transcript so the user
     // sees what the agent actually did, not just the final reply.
@@ -1049,11 +1056,11 @@ async function send() {
         : "");
     clearPasteStash();
     await loadSessions();
-    setStatus("ready", "Ready");
+    setStatus("ready", "等待输入");
   } catch (e) {
     if (e.sessionId) State.activeSessionId = e.sessionId;
     appendMessage({ role: "error", content: e.message });
-    setStatus("error", e.message);
+    setStatus("error", "请求失败");
   } finally {
     thinking.stop();
     setBusy(false);
@@ -2854,7 +2861,7 @@ async function init() {
   bind();
   const firstTab = Array.from(els.viewTabs).find(tab => !tab.hidden);
   if (firstTab) setView(firstTab.dataset.view);
-  setStatus("ready", "Ready");
+  setStatus("ready", "等待输入");
   const can = api => window.harnessCapabilities.http.includes(api);
   await Promise.all([
     can('GET /api/state') && loadServerState(),
