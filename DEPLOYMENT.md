@@ -341,3 +341,39 @@ video-fft-agent migrate-user-data ray --source /path/to/legacy-workspace --apply
 
 能力边界和待开发项见 [undeveloped_adaptation.md](undeveloped_adaptation.md)；
 业务 Agent 规范见 [agent_operation.md](agent_operation.md)，命令参考见 [README.md](README.md)。
+
+
+## 统一推理后端接口（替代旧 fire inspect 响应格式）
+
+Harness 的推理结果现在只接受对象：
+
+```json
+{"task_id":"xxx","status":"done","result_count":1,"results":[{"category_id":1,"is_detected":true}]}
+```
+
+校验 task_id 与请求一致、status 为 done、results 为对象数组，以及 result_count 为
+与数组长度一致的整数（空结果允许 0）。旧服务直接返回数组的协议不再支持。
+升级 Harness 后必须对接新统一接口，不能继续用旧数组接口获取结果。
+
+submit_video_analysis 仍支持 upload_file、local_file、cos_file，并向 /predict 显式发送
+scenario。upload_file 使用 multipart file 和表单字段；其他两类使用 filepath 或
+cos_filepath query。local_file 只能引用后端 VPT_DATA_ROOT/incoming 内的文件，不能
+直接访问 Harness 主机路径；Harness 本地文件应使用 upload_file 上传。
+
+新增可选 model_ref，填写当前用户训练结果中的 ready model_id。Harness 通过当前
+用户已登记训练任务的 /result 核验任务身份、完成状态、模型 ID、场景和 ready 状态，
+验证失败则不提交推理。模型引用纳入操作指纹：同视频同模型重复提交复用，切换模型
+创建新操作。省略 model_ref 表示采用后端默认模型，不自动选择最近训练的模型。
+标注 multipart 上传也显式传递 scenario；当前注册场景仍仅 fire_inspection，传参
+不代表其他业务场景已经实现。
+
+真实推理迁移验收后，可将三个地址配置为同一统一服务（以下为 4090 的隧道入口示例）：
+
+```dotenv
+VIDEO_ANALYSIS_API=http://127.0.0.1:18002
+VIDEO_PROCESSING_API=http://127.0.0.1:18002
+MODEL_TRAINING_API=http://127.0.0.1:18002
+```
+
+本次代码更新不修改实际 .env 或远端服务。新后端推理目前仍是骨架，未迁移真实算法时
+会返回 backend_not_implemented；应待业务流程就绪后再切换运行环境。

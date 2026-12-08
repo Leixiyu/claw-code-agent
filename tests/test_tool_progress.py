@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from src.agent_runtime import LocalCodingAgent
 from src.agent_tools import AgentTool, default_tool_registry
-from src.agent_types import AgentRuntimeConfig, AssistantTurn, ModelConfig, ToolCall
+from src.agent_types import AgentRuntimeConfig, AssistantTurn, ModelConfig, StreamEvent, ToolCall
 from src.main import _print_tool_progress
 from src.tool_progress import TOOL_PROGRESS_MESSAGES, tool_progress_message
 
@@ -66,6 +66,7 @@ class ToolProgressTests(unittest.TestCase):
                 runtime_config=AgentRuntimeConfig(cwd=Path(d)),
                 tool_registry={'list_dir': AgentTool('list_dir', 'List files', {}, handler)},
                 on_tool_start=Mock(side_effect=BrokenPipeError),
+                on_model_start=Mock(side_effect=BrokenPipeError),
             )
             with patch.object(agent.client, 'complete', side_effect=[
                 AssistantTurn('', tool_calls=(ToolCall('call_1', 'list_dir', {}),)),
@@ -74,3 +75,42 @@ class ToolProgressTests(unittest.TestCase):
                 result = agent.run('List files')
             handler.assert_called_once()
             self.assertEqual(result.final_output, 'Finished')
+
+    def test_model_and_tool_phases_follow_execution_without_changing_context(self) -> None:
+        events = []
+        with tempfile.TemporaryDirectory() as d:
+            agent = LocalCodingAgent(
+                model_config=ModelConfig(model='test'),
+                runtime_config=AgentRuntimeConfig(cwd=Path(d)),
+                tool_registry={'list_dir': AgentTool('list_dir', 'List files', {}, lambda a, c: 'files')},
+                on_tool_start=events.append,
+                on_model_start=events.append,
+            )
+            def complete(*args, **kwargs):
+                self.assertEqual(events[-1]['type'], 'model_start')
+                self.assertNotIn('思考中...', str(args))
+                if len(events) == 1:
+                    return AssistantTurn('', tool_calls=(ToolCall('call_1', 'list_dir', {}),))
+                return AssistantTurn('Finished', finish_reason='stop')
+            with patch.object(agent.client, 'complete', side_effect=complete):
+                result = agent.run('List files')
+        self.assertEqual([event['type'] for event in events], ['model_start', 'tool_start', 'model_start'])
+        self.assertEqual(result.final_output, 'Finished')
+        self.assertNotIn('思考中...', str(result.transcript))
+
+    def test_model_phase_precedes_streaming_model_response(self) -> None:
+        events = []
+        with tempfile.TemporaryDirectory() as d:
+            agent = LocalCodingAgent(
+                model_config=ModelConfig(model='test'),
+                runtime_config=AgentRuntimeConfig(cwd=Path(d), stream_model_responses=True),
+                on_model_start=events.append,
+            )
+            def stream(*args, **kwargs):
+                self.assertEqual([event['type'] for event in events], ['model_start'])
+                yield StreamEvent(type='content_delta', delta='Finished')
+                yield StreamEvent(type='message_stop', finish_reason='stop')
+            with patch.object(agent.client, 'stream', side_effect=stream):
+                result = agent.run('Say hello')
+            self.assertEqual(result.final_output, 'Finished')
+            self.assertNotIn('思考中...', str(result.transcript))

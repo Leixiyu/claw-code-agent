@@ -191,7 +191,7 @@
       <header class="topbar">
         <div class="topbar-left">
           <span class="status-dot" id="status-dot"></span>
-          <span id="status-text">Ready</span>
+          <span id="status-text" title="聊天交互状态，不代表后台标注、训练或分析任务是否完成。">等待输入</span>
           <div class="view-tabs">
             <button class="view-tab active" data-view="chat" data-api="POST /api/chat/stream" type="button">Chat</button>
             <button class="view-tab" data-view="tasks" data-api="GET /api/tasks" type="button">Tasks</button>
@@ -228,6 +228,7 @@
       </section>
 
       <footer id="composer" class="composer" data-view-name="chat">
+        <div id="upload-status-list" class="upload-status-list" aria-live="polite" aria-label="视频上传状态" hidden></div>
         <div id="paste-chips" class="paste-chips" hidden></div>
         <div class="composer-inner">
           <textarea

@@ -10,6 +10,7 @@ const State = {
   skills: [],
   activeSessionId: null,   // the session we will resume on next send
   isBusy: false,
+  uploadEntries: new Map(),
   paletteMode: null,       // "slash" | "skills" | null
   // Pasted content keyed by ref id.  Cleared after each send.  Mirrors the
   // npm front-end's `[Pasted text #N]` collapsing — large pastes never sit
@@ -246,11 +247,55 @@ function setBusy(busy) {
   els.input.disabled = busy;
   els.newSessionBtn.disabled = busy;
   els.clearBtn.disabled = busy;
-  if (busy) setStatus("busy", "Working…");
-  else setStatus("ready", "Ready");
+  for (const id of ['video-upload', 'upload-toggle', 'upload-video-item']) {
+    const control = document.getElementById(id);
+    if (control) control.disabled = busy;
+  }
+  if (busy) setStatus("busy", "处理中");
+}
+
+// Ephemeral UI only: never included in the request or saved transcript.
+function startThinking() {
+  const notice = document.createElement('div');
+  notice.className = 'thinking-indicator';
+  notice.setAttribute('role', 'status');
+  const label = document.createElement('span');
+  label.textContent = '思考中...';
+  const elapsed = document.createElement('span');
+  elapsed.className = 'thinking-elapsed';
+  elapsed.setAttribute('aria-live', 'off');
+  notice.append(label, elapsed);
+  els.chat.appendChild(notice);
+  els.chat.scrollTop = els.chat.scrollHeight;
+  const started = Date.now();
+  const update = () => { elapsed.textContent = `已等待 ${Math.floor((Date.now() - started) / 1000)} 秒`; };
+  update();
+  const timer = setInterval(update, 1000);
+  const stop = () => {
+    clearInterval(timer);
+    notice.remove();
+    window.removeEventListener('pagehide', stop);
+  };
+  window.addEventListener('pagehide', stop, {once: true});
+  return {
+    stop,
+    setPhase: (event) => {
+      label.textContent = event.type === 'tool_start' ? event.message : '思考中...';
+      els.chat.appendChild(notice);
+      els.chat.scrollTop = els.chat.scrollHeight;
+    },
+  };
+}
+
+function clearUploadLabels() {
+  State.uploadEntries.clear();
+  const list = document.getElementById('upload-status-list');
+  list.replaceChildren();
+  list.hidden = true;
 }
 
 function clearChat() {
+  clearUploadLabels();
   els.chat.innerHTML = "";
   if (els.welcome) {
     els.chat.appendChild(els.welcome);
@@ -683,7 +728,7 @@ async function openSession(sessionId) {
       renderTranscriptEntry(msg);
     }
     renderSessions();
-    finalStatus = ["ready", `历史对话 ${sessionId.slice(0, 8)}…`];
+    finalStatus = ["ready", "等待输入"];
   } catch (e) {
     finalStatus = ["error", `session: ${e.message}`];
   } finally {
@@ -748,9 +793,18 @@ function applyConversationResult(data) {
 // ---------------------------------------------------------------------------
 // Transcript rendering
 // ---------------------------------------------------------------------------
+function isInternalContextEntry(entry) {
+  // Use Harness-owned identifiers, never text matching: users may quote the
+  // reminder themselves. Older sessions keep this ID only in metadata.
+  return entry?.role === 'user' && (
+    entry.message_id === 'user_context_0' ||
+    entry.metadata?.lineage_id === 'user_context_0'
+  );
+}
+
 function renderTranscriptEntry(entry) {
   if (!entry || !entry.role) return;
-  if (entry.role === "system") return;
+  if (entry.role === "system" || isInternalContextEntry(entry)) return;
   if (entry.role === "user") {
     appendMessage({ role: "user", content: entry.content || "" });
     return;
@@ -957,7 +1011,7 @@ async function streamChat(payload, onProgress) {
       for (const line of lines) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
-        if (event.type === "tool_start") onProgress(event);
+        if (event.type === "tool_start" || event.type === "model_start") onProgress(event);
         if (event.type === "result") {
           if (event.data?.error) throw window.harnessError(event.data);
           return event.data;
@@ -980,6 +1034,8 @@ async function send() {
   els.input.value = "";
   autoSizeInput();
   setBusy(true);
+  clearUploadLabels();
+  const thinking = startThinking();
   try {
     const pastedContents = {};
     for (const [id, entry] of Object.entries(State.pastedContents)) {
@@ -991,13 +1047,15 @@ async function send() {
       pasted_contents: pastedContents,
     };
     const data = await streamChat(payload, (event) => {
-      const message = appendMessage({ role: "progress", content: "" });
-      message.querySelector(".body").textContent = event.message;
-      els.chat.scrollTop = els.chat.scrollHeight;
-      setStatus("busy", event.message);
+      if (event.type === 'tool_start') {
+        const message = appendMessage({ role: "progress", content: "" });
+        message.querySelector(".body").textContent = event.message;
+      }
+      thinking.setPhase(event);
     });
     // Render tool calls + final response from the transcript so the user
     // sees what the agent actually did, not just the final reply.
+    thinking.stop();
     applyConversationResult(data);
     renderRunResult(data);
     els.usageMeta.textContent =
@@ -1007,11 +1065,13 @@ async function send() {
         : "");
     clearPasteStash();
     await loadSessions();
+    setStatus("ready", "等待输入");
   } catch (e) {
     if (e.sessionId) State.activeSessionId = e.sessionId;
     appendMessage({ role: "error", content: e.message });
-    setStatus("error", "Error");
+    setStatus("error", "请求失败");
   } finally {
+    thinking.stop();
     setBusy(false);
     window.refreshHarnessUsage?.();
     els.input.focus();
@@ -1025,7 +1085,7 @@ function renderRunResult(data) {
   const transcript = data.transcript || [];
   let lastUserIndex = -1;
   for (let i = transcript.length - 1; i >= 0; i--) {
-    if (transcript[i].role === "user") {
+    if (transcript[i].role === "user" && !isInternalContextEntry(transcript[i])) {
       lastUserIndex = i;
       break;
     }
@@ -2683,6 +2743,71 @@ function bind() {
   });
 }
 
+async function uploadVideos(files) {
+  if (State.isBusy || !files.length) return;
+  const list = document.getElementById('upload-status-list');
+  const queue = [];
+  for (const file of files) {
+    const key = JSON.stringify([file.name, file.size, file.lastModified]);
+    const previous = State.uploadEntries.get(key);
+    if (previous) {
+      previous.status.textContent = `${previous.message} · 该视频已在上传列表中`;
+      continue;
+    }
+    const row = document.createElement('div');
+    row.className = 'upload-status';
+    const name = document.createElement('span');
+    name.className = 'upload-filename';
+    name.textContent = file.name;
+    const status = document.createElement('span');
+    status.textContent = '等待上传';
+    row.append(name, status);
+    list.appendChild(row);
+    const entry = {file, key, row, status, message: '等待上传'};
+    State.uploadEntries.set(key, entry);
+    queue.push(entry);
+  }
+  list.hidden = false;
+  if (!queue.length) return;
+  setBusy(true);
+  let failed = false;
+  try {
+    for (const entry of queue) {
+      const {file, key, row, status} = entry;
+      row.dataset.state = 'uploading';
+      entry.message = status.textContent = '正在上传…';
+      setStatus('busy', `正在上传 ${file.name}…`);
+      try {
+        const response = await window.harnessFetch('/api/uploads', {
+          method: 'POST', headers: {'X-Filename': encodeURIComponent(file.name)}, body: file,
+        });
+        const payload = await window.harnessReadResponse(response);
+        if (!payload.video_ref?.path) throw new Error('上传响应缺少文件引用');
+        row.dataset.state = 'success';
+        entry.message = status.textContent = payload.reused ? '✓ 已上传过，已使用现有文件' : '✓ 上传成功';
+        const reference = `视频：${payload.video_ref.path}`;
+        if (!els.input.value.split('\n').includes(reference)) {
+          els.input.value += `${els.input.value ? '\n' : ''}${reference}`;
+        }
+        autoSizeInput();
+      } catch (error) {
+        failed = true;
+        const uncertain = !error.status || error.status >= 500;
+        row.dataset.state = uncertain ? 'uncertain' : 'error';
+        status.textContent = uncertain
+          ? `上传结果未确认：${error.message}。请先查看已上传视频。`
+          : `上传失败：${error.message}`;
+        // Allow explicitly selecting a failed/uncertain file again; the server
+        // still deduplicates it if the earlier request actually succeeded.
+        State.uploadEntries.delete(key);
+      }
+    }
+  } finally {
+    setBusy(false);
+    setStatus(failed ? 'error' : 'ready', failed ? '部分视频未确认上传成功，请查看文件标签。' : '视频已就绪');
+  }
+}
+
 function initVideoUpload() {
   const control = document.querySelector('.upload-control');
   const input = document.querySelector('#video-upload');
@@ -2730,32 +2855,9 @@ function initVideoUpload() {
   });
   input.onchange = async (event) => {
     const input = event.target;
-    input.disabled = true;
-    toggle.disabled = true;
-    item.disabled = true;
     try {
-      for (const file of input.files) {
-        setStatus('busy', `正在上传 ${file.name}…`);
-        const response = await window.harnessFetch('/api/uploads', {
-          method: 'POST', headers: { 'X-Filename': encodeURIComponent(file.name) }, body: file,
-        });
-        const payload = await window.harnessReadResponse(response);
-        els.input.value += `${els.input.value ? '\n' : ''}视频：${payload.video_ref.path}`;
-        const notice = appendMessage({ role: 'progress', content: `已上传：${payload.video_ref.path.split('/').pop()}` });
-        setTimeout(() => {
-          if (!notice.isConnected) return;
-          const fade = notice.animate([{ opacity: 1 }, { opacity: 0 }], {
-            duration: 300, fill: 'forwards',
-          });
-          fade.onfinish = () => notice.remove();
-        }, 3000);
-      }
-      setStatus('ready', 'Ready');
-    } catch (error) { appendMessage({ role: 'error', content: error.message }); }
-    finally {
-      input.disabled = false;
-      toggle.disabled = false;
-      item.disabled = false;
+      await uploadVideos(Array.from(input.files));
+    } finally {
       input.value = '';
     }
   };
@@ -2768,7 +2870,7 @@ async function init() {
   bind();
   const firstTab = Array.from(els.viewTabs).find(tab => !tab.hidden);
   if (firstTab) setView(firstTab.dataset.view);
-  setStatus("ready", "Ready");
+  setStatus("ready", "等待输入");
   const can = api => window.harnessCapabilities.http.includes(api);
   await Promise.all([
     can('GET /api/state') && loadServerState(),

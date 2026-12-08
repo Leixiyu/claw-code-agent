@@ -43,3 +43,23 @@ test('slash clear result resets the current session; explicit null never resurre
   State.activeSessionId='old';ctx.applyConversationResult({session_id:null});assert.equal(State.activeSessionId,null);
   ctx.applyConversationResult({session_id:'new'});assert.equal(State.activeSessionId,'new');
 });
+
+test('opening history shows waiting for input only after successful loading',async()=>{
+  for (const fail of [false,true]) {
+    const {ctx,calls,State}=fixture();
+    ctx.apiGet=async url=>{
+      calls.push(url);
+      assert.equal(State.isBusy,true);
+      if(fail) throw new Error('Session not found');
+      return {messages:[{role:'assistant',content:'Earlier reply'}]};
+    };
+    ctx.renderTranscriptEntry=entry=>calls.push(entry.content);
+    vm.runInContext(source.slice(source.indexOf('async function openSession('),source.indexOf('// Browser-only reset')),ctx);
+    await ctx.openSession('915872e4-example');
+    assert.equal(State.isBusy,false);
+    assert.equal(State.activeSessionId,fail?'old':'915872e4-example');
+    assert.deepEqual(calls.at(-1),fail?['error','session: Session not found']:['ready','等待输入']);
+    assert.equal(calls.includes('Earlier reply'),!fail);
+    assert.ok(calls.some(c=>Array.isArray(c)&&c[1]==='正在打开历史对话…'));
+  }
+});

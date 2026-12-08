@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import os
 from urllib.parse import unquote, urlsplit
@@ -115,6 +116,7 @@ def create_authenticated_app(template, auth_store=None):
         path, output, record = create_upload(workspace, filename)
         complete = False
         size = 0
+        digest = hashlib.sha256()
         try:
             with output:
                 os.chmod(path, 0o600)
@@ -123,14 +125,25 @@ def create_authenticated_app(template, auth_store=None):
                     if size > int(os.environ.get('HARNESS_MAX_UPLOAD_BYTES', 2 * 1024**3)):
                         raise HTTPException(413, 'upload exceeds HARNESS_MAX_UPLOAD_BYTES')
                     output.write(chunk)
+                    digest.update(chunk)
             if size == 0:
                 raise HTTPException(400, 'empty upload')
-            record_upload(workspace, record)
-            complete = True
+            record.update(sha256=digest.hexdigest(), size_bytes=size)
+            publication = asyncio.create_task(asyncio.to_thread(record_upload, workspace, record))
+            try:
+                record, reused = await asyncio.shield(publication)
+            except asyncio.CancelledError:
+                # A worker cannot be cancelled mid-publication. Wait before
+                # cleanup so we never remove a newly catalogued original file.
+                record, reused = await publication
+                complete = not reused
+                raise
+            complete = not reused
         finally:
             if not complete:
                 path.unlink(missing_ok=True)
-        return {**record, 'video_ref': {'type': 'upload_file', 'path': record['path']}, 'size_bytes': size}
+        return {**record, 'video_ref': {'type': 'upload_file', 'path': record['path']},
+                'size_bytes': size, 'reused': reused}
 
     class Dispatch:
         async def __call__(self, scope, receive, send):

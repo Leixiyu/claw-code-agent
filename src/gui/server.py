@@ -706,7 +706,9 @@ def create_user_app(state: AgentState) -> FastAPI:
         with state.lock():
             agent = state.agent
             previous_callback = agent.on_tool_start
+            previous_model_callback = agent.on_model_start
             agent.on_tool_start = on_tool_start
+            agent.on_model_start = on_tool_start
             try:
                 if request.resume_session_id is not None:
                     try:
@@ -740,6 +742,7 @@ def create_user_app(state: AgentState) -> FastAPI:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             finally:
                 agent.on_tool_start = previous_callback
+                agent.on_model_start = previous_model_callback
 
     @app.post('/api/chat')
     async def chat(request: ChatRequest) -> dict[str, Any]:

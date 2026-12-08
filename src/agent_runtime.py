@@ -133,6 +133,7 @@ class LocalCodingAgent:
     workflow_runtime: WorkflowRuntime | None = None
     worktree_runtime: WorktreeRuntime | None = None
     on_tool_start: Callable[[dict[str, Any]], None] | None = field(default=None, repr=False)
+    on_model_start: Callable[[dict[str, Any]], None] | None = field(default=None, repr=False)
     authenticated_user_id: str | None = None
     usage_ledger: Any = field(default=None, repr=False)
     usage_run_id: str = field(default="", init=False, repr=False)
@@ -1292,6 +1293,12 @@ class LocalCodingAgent:
         session: AgentSessionState,
         tool_specs: list[dict[str, object]],
     ) -> tuple[AssistantTurn, tuple[StreamEvent, ...]]:
+        # Display-only activity: never add it to model context or transcripts.
+        if self.on_model_start is not None:
+            try:
+                self.on_model_start({'type': 'model_start', 'message': '思考中...'})
+            except Exception:
+                logging.getLogger(__name__).warning('Model progress delivery failed')
         if not self.runtime_config.stream_model_responses:
             turn = self.metered_client().complete(
                 session.to_openai_messages(),
@@ -2559,6 +2566,7 @@ class LocalCodingAgent:
                     managed_child_index=index,
                     managed_label=subtask_label,
                     on_tool_start=self.on_tool_start,
+                    on_model_start=self.on_model_start,
                     authenticated_user_id=self.authenticated_user_id,
                     usage_ledger=self.usage_ledger,
                 )
